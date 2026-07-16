@@ -1,0 +1,19 @@
+# YoWaye WAF — optional switches. Copy to ywaf.conf; every line has a safe
+# default, so an empty file works. `ywaf init` writes this for you.
+
+# on      = enforce: 444 on categorical blocks + rate/concurrency limits armed
+# monitor = observe only: log classifications, NO blocking, NO rate limiting
+#           (SAFE DEFAULT — zero enforcement on existing traffic)
+# off     = also disable categorical classification + injection
+set $waf_mode "monitor";
+
+# PoW difficulty: number of leading hex zeroes required (default 3).
+# (Informational here; the authoritative value lives in lua/waf/pow.lua.)
+set $waf_pow_level "3";
+
+# Auto-inject the bootstrap <script> into HTML responses (1 = on, 0 = off).
+set $waf_inject "1";
+
+# Set to 1 only if a trusted CDN/reverse proxy sits in front. Requires
+# configuring real_ip in your Nginx build first (see docs/cdn.md). Default 0.
+set $waf_behind_cdn "0";

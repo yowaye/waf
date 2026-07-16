@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1280px; height: 640px; }
+  body {
+    font-family: -apple-system, "SF Pro Display", "PingFang SC", "Segoe UI", Roboto, sans-serif;
+    background:
+      radial-gradient(1200px 700px at 78% -10%, rgba(34,211,238,0.16), transparent 60%),
+      radial-gradient(900px 600px at 10% 120%, rgba(52,211,153,0.14), transparent 55%),
+      linear-gradient(140deg, #0a0f1c 0%, #0e1628 55%, #0b1120 100%);
+    color: #e8eef7;
+    padding: 74px 80px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    overflow: hidden;
+  }
+  .top { display: flex; align-items: center; gap: 22px; }
+  .shield { width: 76px; height: 76px; flex: 0 0 auto; }
+  .brand { font-size: 30px; font-weight: 600; letter-spacing: .5px; color: #9fb3c8; }
+  .brand b { color: #e8eef7; }
+  h1 {
+    font-size: 92px; font-weight: 800; line-height: 1.02; letter-spacing: -2px;
+    margin-top: 26px;
+    background: linear-gradient(92deg, #ffffff 0%, #b9f6e6 55%, #7dd3fc 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .tag { font-size: 34px; font-weight: 600; color: #cdd9e6; margin-top: 18px; }
+  .cn  { font-size: 25px; color: #8fa3b8; margin-top: 12px; }
+  .chips { display: flex; gap: 14px; margin-top: 30px; flex-wrap: wrap; }
+  .chip {
+    font-size: 22px; font-weight: 600; color: #d7fbef;
+    border: 1px solid rgba(52,211,153,0.35);
+    background: rgba(52,211,153,0.08);
+    padding: 10px 18px; border-radius: 999px;
+  }
+  .chip.b { color: #d6efff; border-color: rgba(56,189,248,0.35); background: rgba(56,189,248,0.08); }
+  .foot { display: flex; align-items: center; justify-content: space-between; }
+  .repo { font-size: 27px; font-weight: 600; color: #e8eef7; }
+  .repo span { color: #34d399; }
+  .meta { font-size: 22px; color: #8fa3b8; font-weight: 600; letter-spacing: .3px; }
+</style>
+</head>
+<body>
+  <div>
+    <div class="top">
+      <svg class="shield" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <path d="M12 2l8 3v6c0 5-3.4 8.6-8 11-4.6-2.4-8-6-8-11V5l8-3z"
+              fill="rgba(52,211,153,0.12)" stroke="#34d399" stroke-width="1.4"/>
+        <path d="M8.4 12.2l2.5 2.5 4.7-4.9" stroke="#7dd3fc" stroke-width="1.8"
+              stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <div class="brand"><b>YoWaye</b> · open-source security</div>
+    </div>
+
+    <h1>YoWaye WAF</h1>
+    <div class="tag">Lightweight Nginx anti-bot &amp; anti-scraping firewall</div>
+    <div class="cn">轻量 Nginx 反爬 / 反扫描防火墙 · 两行接入，不改业务代码，不用 CDN</div>
+
+    <div class="chips">
+      <div class="chip">Proof-of-Work</div>
+      <div class="chip">444 scanner block</div>
+      <div class="chip b">No CDN</div>
+      <div class="chip b">SEO-safe</div>
+      <div class="chip">OpenResty · 宝塔可用</div>
+    </div>
+  </div>
+
+  <div class="foot">
+    <div class="repo">github.com/<span>yowaye/waf</span></div>
+    <div class="meta">AGPL-3.0 · zero business-code changes</div>
+  </div>
+</body>
+</html>

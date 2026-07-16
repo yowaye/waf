@@ -1,0 +1,14 @@
+# End-to-end validation harness for YoWaye WAF.
+#   cd waf/tests/harness && docker compose up --build
+# Then run the integration test:  python3 ../integration_test.py http://localhost:8080
+services:
+  ywaf:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8080:80"
+    volumes:
+      # Repo mounted read-only; the container copies it to a writable
+      # /etc/nginx/waf at startup so it can generate the secret + ywaf.conf.
+      - ../../:/opt/ywaf-src:ro

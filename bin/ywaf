@@ -1,0 +1,369 @@
+#!/usr/bin/env bash
+# YoWaye WAF — installer / operator CLI.
+#
+#   ywaf detect        report detected environment (panel, nginx, modules, paths)
+#   ywaf sites         list detected site configs (宝塔 vhosts / sites-enabled / conf.d)
+#   ywaf install       assemble the install layout into $YWAF_DIR (idempotent)
+#   ywaf gen-secret    generate/rotate the shared 32-byte secret (mode 640)
+#   ywaf enable [<domain>|<server.conf>] [http.conf]
+#                     protect a site: insert both include lines (backup +
+#                     nginx -t + auto-rollback). No argument = interactive picker.
+#   ywaf enable-http [http.conf]
+#                     insert only the http{} engine include (advanced; pair it
+#                     with at least one site.conf include before reloading)
+#   ywaf init          detect Nginx, install, gen-secret, then guide enabling
+#   ywaf test          nginx -t
+#   ywaf reload        nginx -t && reload
+#   ywaf rollback      restore the latest backup taken by `enable`
+#
+# Env: YWAF_DIR (default /etc/nginx/ywaf), NGINX_BIN (auto-detected),
+#      YWAF_VHOST_DIR (site-conf dir, auto-detected),
+#      YWAF_SECRET_FILE (default $YWAF_DIR/secret.conf),
+#      YWAF_ASSUME_LUA=1 (advanced override for verified custom Nginx builds).
+set -euo pipefail
+
+SELF="$(cd "$(dirname "$0")/.." && pwd)"          # repo root (bin/..)
+NAME="${0##*/}"                                   # waf, or yowaye-waf if renamed
+YWAF_DIR="${YWAF_DIR:-/etc/nginx/ywaf}"
+SECRET_FILE="${YWAF_SECRET_FILE:-$YWAF_DIR/secret.conf}"
+BACKUP_LIST="$YWAF_DIR/.backups"                   # ledger: <conf>\t<backup> per enable
+
+log()  { printf '[ywaf] %s\n' "$*"; }
+warn() { printf '[ywaf] WARN: %s\n' "$*" >&2; }
+die()  { printf '[ywaf] ERROR: %s\n' "$*" >&2; exit 1; }
+
+# ---------------------------------------------------------------- detection --
+detect_panel() {
+    # Baota (宝塔) and aaPanel share the same layout under /www/server.
+    if   [ -d /www/server/panel ]; then echo "baota"
+    elif [ -d /opt/1panel ];       then echo "1panel"
+    else echo "none"; fi
+}
+
+detect_nginx_bin() {
+    if [ -n "${NGINX_BIN:-}" ]; then echo "$NGINX_BIN"; return 0; fi
+    local c
+    for c in nginx openresty; do
+        command -v "$c" >/dev/null 2>&1 && { command -v "$c"; return 0; }
+    done
+    for c in /www/server/nginx/sbin/nginx \
+             /usr/local/openresty/nginx/sbin/nginx \
+             /usr/local/openresty/bin/openresty \
+             /usr/local/nginx/sbin/nginx \
+             /usr/sbin/nginx; do
+        [ -x "$c" ] && { echo "$c"; return 0; }
+    done
+    return 1
+}
+
+NGINX_BIN="$(detect_nginx_bin || true)"
+
+nginx_info() { "$NGINX_BIN" -V 2>&1; }
+
+has_detected_lua() { nginx_info | grep -Ei 'openresty|ngx_(http_)?lua|lua-nginx-module' >/dev/null; }
+has_lua() { [ "${YWAF_ASSUME_LUA:-0}" = "1" ] || has_detected_lua; }
+
+detect_main_conf() {
+    local v conf prefix
+    v="$(nginx_info)" || return 1
+    conf="$(printf '%s\n' "$v" | tr ' ' '\n' | sed -n 's/^--conf-path=//p' | head -1)"
+    if [ -z "$conf" ]; then
+        prefix="$(printf '%s\n' "$v" | tr ' ' '\n' | sed -n 's/^--prefix=//p' | head -1)"
+        [ -n "$prefix" ] && conf="$prefix/conf/nginx.conf"
+    fi
+    [ -n "$conf" ] && [ -f "$conf" ] && { echo "$conf"; return 0; }
+    return 1
+}
+
+detect_vhost_dir() {
+    if [ -n "${YWAF_VHOST_DIR:-}" ]; then echo "$YWAF_VHOST_DIR"; return 0; fi
+    case "$(detect_panel)" in
+        baota) [ -d /www/server/panel/vhost/nginx ] && echo /www/server/panel/vhost/nginx ;;
+        *)     local d
+               for d in /etc/nginx/sites-enabled /etc/nginx/conf.d; do
+                   [ -d "$d" ] && { echo "$d"; return 0; }
+               done ;;
+    esac
+}
+
+# Emit one line per site conf in the vhost dir: "<conf>\t<primary domain>".
+# Domain = first server_name token, falling back to the file name.
+list_sites() {
+    local vd f name
+    vd="$(detect_vhost_dir)" || return 1
+    for f in "$vd"/*.conf; do
+        [ -f "$f" ] || continue
+        grep -qE '^[[:space:]]*server[[:space:]]*\{' "$f" || continue
+        name="$(sed -n 's/^[[:space:]]*server_name[[:space:]]*\([^;]*\);.*/\1/p' "$f" \
+                | head -1 | awk '{print $1}')"
+        [ "$name" = "_" ] && name=""
+        printf '%s\t%s\n' "$f" "${name:-$(basename "$f" .conf)}"
+    done
+}
+
+resolve_site_conf() {   # <domain-or-path> -> conf path
+    local arg="$1" vd esc f
+    [ -f "$arg" ] && { echo "$arg"; return 0; }
+    vd="$(detect_vhost_dir)" || return 1
+    [ -f "$vd/$arg.conf" ] && { echo "$vd/$arg.conf"; return 0; }
+    esc="${arg//./\\.}"
+    f="$(grep -lE "^[[:space:]]*server_name[[:space:]]+([^;]*[[:space:]])?$esc([[:space:]]|;|$)" \
+             "$vd"/*.conf 2>/dev/null | head -1 || true)"
+    [ -n "$f" ] && { echo "$f"; return 0; }
+    return 1
+}
+
+_is_protected() { grep -qF "$YWAF_DIR/site.conf" "$1" 2>/dev/null; }
+
+cmd_sites() {
+    local c d mark found=0
+    while IFS=$'\t' read -r c d; do
+        found=1
+        mark=" "; _is_protected "$c" && mark="*"
+        printf ' %s %-34s %s\n' "$mark" "$d" "$c"
+    done < <(list_sites || true)
+    [ "$found" = 1 ] || die "no site configs detected — set YWAF_VHOST_DIR or pass conf paths to '$NAME enable'"
+    log "'*' = already protected. Protect one: $NAME enable <domain>"
+}
+
+require_capable_nginx() {
+    [ -n "$NGINX_BIN" ] || die "no nginx/openresty binary found. Install OpenResty, or set NGINX_BIN."
+    has_lua || die "this Nginx lacks the Lua module. Use OpenResty (Baota: 软件商店 → Nginx → 切换版本 → openresty)."
+}
+
+cmd_detect() {
+    local panel lua_status; panel="$(detect_panel)"
+    log "panel        : $panel$([ "$panel" = baota ] && echo ' (宝塔/aaPanel)')"
+    if [ -n "$NGINX_BIN" ]; then
+        log "nginx binary : $NGINX_BIN"
+        log "nginx version: $(nginx_info | head -1 | sed 's/^nginx version: //')"
+        log "main conf    : $(detect_main_conf || echo 'NOT FOUND')"
+        if has_detected_lua; then
+            lua_status="yes"
+        elif [ "${YWAF_ASSUME_LUA:-0}" = "1" ]; then
+            lua_status="ASSUMED (YWAF_ASSUME_LUA=1 override)"
+        else
+            lua_status="NO — OpenResty required"
+        fi
+        log "lua module   : $lua_status"
+        log "cookie verify : $(has_lua && echo 'Lua HMAC-SHA256' || echo 'UNAVAILABLE — Lua module required')"
+        log "capability   : advisory only — run '$NAME test' after install"
+    else
+        log "nginx binary : NOT FOUND (install OpenResty, or set NGINX_BIN)"
+    fi
+    local vd; vd="$(detect_vhost_dir || true)"
+    [ -n "$vd" ] && log "vhost dir    : $vd"
+    log "ywaf dir     : $YWAF_DIR $([ -f "$YWAF_DIR/engine.conf" ] && echo '(installed)' || echo '(not installed)')"
+}
+
+# ------------------------------------------------------------------ install --
+# Copy the product files into $YWAF_DIR, flattening nginx/*.conf to the top level
+# so the documented include paths ($YWAF_DIR/engine.conf) resolve. Never touches
+# an existing secret.conf or ywaf.conf. If YWAF_DIR is not the default, all
+# absolute paths inside the conf files are rewritten to match.
+cmd_install() {
+    mkdir -p "$YWAF_DIR"
+    local d
+    for d in lua rulesets assets docs; do
+        [ -d "$SELF/$d" ] && { rm -rf "${YWAF_DIR:?}/$d"; cp -r "$SELF/$d" "$YWAF_DIR/$d"; }
+    done
+    cp "$SELF/nginx/engine.conf" "$YWAF_DIR/engine.conf"
+    cp "$SELF/nginx/site.conf"   "$YWAF_DIR/site.conf"
+    cp "$SELF/nginx/ywaf.conf.example" "$YWAF_DIR/ywaf.conf.example"
+    [ -f "$YWAF_DIR/ywaf.conf" ] || cp "$SELF/nginx/ywaf.conf.example" "$YWAF_DIR/ywaf.conf"
+    if [ "$YWAF_DIR" != "/etc/nginx/ywaf" ]; then
+        local f
+        for f in "$YWAF_DIR/engine.conf" "$YWAF_DIR/site.conf"; do
+            sed "s|/etc/nginx/ywaf|$YWAF_DIR|g" "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+        done
+        log "rewrote include paths for non-default YWAF_DIR=$YWAF_DIR"
+    fi
+    log "installed WAF files into $YWAF_DIR (mode 'monitor' by default)"
+}
+
+cmd_gen_secret() {
+    umask 027
+    mkdir -p "$(dirname "$SECRET_FILE")"
+    local secret
+    if command -v openssl >/dev/null 2>&1; then
+        secret="$(openssl rand -hex 32)"
+    else
+        secret="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+    fi
+    [ "${#secret}" -eq 64 ] || die "failed to generate a 64-hex secret"
+    printf 'set $waf_secret "%s";\n' "$secret" > "$SECRET_FILE"
+    chmod 640 "$SECRET_FILE"
+    log "secret written to $SECRET_FILE (mode 640). Reload Nginx to apply."
+    log "rotating invalidates all existing browser tokens — avoid at peak."
+}
+
+# ------------------------------------------------------------------- enable --
+MADE_BACKUPS=()
+
+_insert_include() {   # <conf-file> <anchor-regex> <include-line>
+    local conf="$1" anchor="$2" line="$3"
+    [ -f "$conf" ] || die "config not found: $conf"
+    if grep -qF "$line" "$conf"; then
+        log "already present in $conf — skipped"
+        return 0
+    fi
+    local bak="$conf.ywaf-bak.$(date +%Y%m%d-%H%M%S)"
+    cp -a "$conf" "$bak"
+    MADE_BACKUPS+=("$bak")
+    printf '%s\t%s\n' "$conf" "$bak" >> "$BACKUP_LIST" 2>/dev/null || true
+    # Insert the include right after the first line matching the anchor.
+    awk -v anchor="$anchor" -v line="$line" '
+        !done && $0 ~ anchor { print; print "    " line; done=1; next }
+        { print }
+        END { if (!done) exit 3 }
+    ' "$conf" > "$conf.ywaf-tmp" || { rm -f "$conf.ywaf-tmp"; die "anchor /$anchor/ not found in $conf"; }
+    mv "$conf.ywaf-tmp" "$conf"
+    log "inserted into $conf (backup: $bak)"
+}
+
+# After editing configs, prove them with nginx -t; on failure restore every
+# backup taken in this run so the box is never left broken.
+_test_or_restore() {
+    if ! "$NGINX_BIN" -t; then
+        local b orig
+        for b in ${MADE_BACKUPS[@]+"${MADE_BACKUPS[@]}"}; do
+            orig="${b%.ywaf-bak.*}"
+            cp -a "$b" "$orig"
+            warn "nginx -t failed — restored $orig"
+        done
+        die "nginx -t failed; original configs were restored untouched"
+    fi
+}
+
+cmd_enable_http() {   # [http.conf]
+    local http_conf="${1:-}"
+    [ -n "$http_conf" ] || http_conf="$(detect_main_conf)" \
+        || die "could not auto-detect the main nginx.conf — pass it: $NAME enable-http /path/nginx.conf"
+    _insert_include "$http_conf" '^[[:space:]]*http[[:space:]]*\{' "include $YWAF_DIR/engine.conf;"
+    _test_or_restore
+    log "engine enabled in $http_conf — pair it with a site.conf include before reloading"
+}
+
+_enable_pair() {   # <server.conf> <http.conf> — insert both includes, no test yet
+    _insert_include "$2" '^[[:space:]]*http[[:space:]]*\{'   "include $YWAF_DIR/engine.conf;"
+    _insert_include "$1" '^[[:space:]]*server[[:space:]]*\{' "include $YWAF_DIR/site.conf;"
+}
+
+cmd_enable() {   # [<domain>|<server.conf>] [http.conf]
+    local target="${1:-}" http_conf="${2:-}"
+    if [ -z "$target" ]; then
+        if [ -t 0 ] || [ "${YWAF_ASSUME_TTY:-0}" = "1" ]; then cmd_enable_interactive; return; fi
+        die "usage: $NAME enable <domain|server-block.conf> [http-context.conf]"
+    fi
+    local server_conf
+    server_conf="$(resolve_site_conf "$target")" \
+        || die "no site config found for '$target' — try '$NAME sites', or pass the server{} conf path"
+    [ -n "$http_conf" ] || http_conf="$(detect_main_conf)" \
+        || die "could not auto-detect the main nginx.conf — pass it as the 2nd argument"
+    _enable_pair "$server_conf" "$http_conf"
+    _test_or_restore
+    log "enabled for $server_conf. Run '$NAME reload' to activate (monitor mode: log-only)."
+}
+
+cmd_enable_interactive() {
+    local -a confs=() domains=()
+    local c d
+    while IFS=$'\t' read -r c d; do confs+=("$c"); domains+=("$d"); done < <(list_sites || true)
+    [ "${#confs[@]}" -gt 0 ] \
+        || die "no site configs detected — set YWAF_VHOST_DIR, or run: $NAME enable /path/to/site.conf"
+    log "sites detected ('*' = already protected):"
+    local i mark
+    for i in "${!confs[@]}"; do
+        mark=" "; _is_protected "${confs[$i]}" && mark="*"
+        printf ' %2d)%s %-30s %s\n' "$((i+1))" "$mark" "${domains[$i]}" "${confs[$i]}"
+    done
+    printf '[ywaf] protect which? numbers ("1 3"), a domain, a conf path, or Enter to skip: '
+    local input=""
+    IFS= read -r input || true
+    if [ -z "$input" ]; then
+        log "skipped — nothing was changed. Protect later with: $NAME enable <domain>"
+        return 0
+    fi
+    local http_conf
+    http_conf="$(detect_main_conf)" || die "could not auto-detect the main nginx.conf"
+    local tok conf n=0
+    for tok in $input; do
+        case "$tok" in
+            ''|*[!0-9]*) conf="$(resolve_site_conf "$tok")" || die "no site config found for '$tok'" ;;
+            *) { [ "$tok" -ge 1 ] && [ "$tok" -le "${#confs[@]}" ]; } || die "no such item: $tok"
+               conf="${confs[$((tok-1))]}" ;;
+        esac
+        _enable_pair "$conf" "$http_conf"
+        n=$((n+1))
+    done
+    _test_or_restore
+    cmd_reload || log "nginx not running — the config applies on next start."
+    log "protected $n site(s) in monitor (log-only) mode. Watch the logs, then"
+    log "set \$waf_mode \"on\"; in $YWAF_DIR/ywaf.conf and '$NAME reload' to enforce."
+}
+
+cmd_test()   { "$NGINX_BIN" -t; }
+cmd_reload() { "$NGINX_BIN" -t && "$NGINX_BIN" -s reload && log "reloaded."; }
+
+cmd_init() {
+    require_capable_nginx
+    cmd_install
+    [ -f "$SECRET_FILE" ] || cmd_gen_secret
+    log "next: pick the site(s) to protect, then reload. Either:"
+    log "  $NAME enable                # interactive picker over detected sites"
+    log "  $NAME enable <domain>       # by domain ('$NAME sites' lists them)"
+    log "  $NAME enable /path/to/your-site.conf"
+    log "or add manually:"
+    log "  http {}   -> include $YWAF_DIR/engine.conf;"
+    log "  server {} -> include $YWAF_DIR/site.conf;"
+    log "default mode is 'monitor' (log-only); set \$waf_mode \"on\"; in $YWAF_DIR/ywaf.conf to enforce."
+}
+
+cmd_rollback() {
+    # Restore the most recent backup recorded by `enable`; fall back to globbing
+    # next to YWAF_DIR for backups taken by pre-ledger versions.
+    local conf bak
+    if [ -s "$BACKUP_LIST" ]; then
+        IFS=$'\t' read -r conf bak < <(tail -1 "$BACKUP_LIST")
+        [ -f "$bak" ] || die "recorded backup missing: $bak"
+        cp -a "$bak" "$conf"
+        sed -i.ywaf-tmp '$d' "$BACKUP_LIST" && rm -f "$BACKUP_LIST.ywaf-tmp"
+        log "restored $conf from $bak"
+    else
+        bak="$(ls -1t "$YWAF_DIR"/../*.ywaf-bak.* 2>/dev/null | head -1 || true)"
+        [ -n "$bak" ] || die "no .ywaf-bak.* backup found to roll back"
+        conf="${bak%.ywaf-bak.*}"
+        cp -a "$bak" "$conf"
+        log "restored $conf from $bak"
+    fi
+    cmd_test
+}
+
+case "${1:-}" in
+    detect)      cmd_detect ;;
+    sites)       cmd_sites ;;
+    install)     cmd_install ;;
+    gen-secret)  cmd_gen_secret ;;
+    enable)      shift; cmd_enable "$@" ;;
+    enable-http) shift; cmd_enable_http "$@" ;;
+    init)        cmd_init ;;
+    test)        cmd_test ;;
+    reload)      cmd_reload ;;
+    rollback)    cmd_rollback ;;
+    *) cat <<EOF
+YoWaye WAF CLI
+  $NAME detect                        report panel / nginx / module detection
+  $NAME sites                         list detected sites ('*' = protected)
+  $NAME install                       assemble WAF files into \$YWAF_DIR
+  $NAME gen-secret                    generate/rotate the shared secret
+  $NAME enable                        interactive: pick sites to protect
+  $NAME enable <domain|srv.conf> [http.conf]
+                                    protect one site (backup + auto-rollback)
+  $NAME enable-http [http.conf]       insert only the http{} engine include
+  $NAME init                          detect Nginx, install, gen-secret, guide
+  $NAME test                          nginx -t
+  $NAME reload                        nginx -t && reload
+  $NAME rollback                      restore latest enable backup
+EOF
+    ;;
+esac

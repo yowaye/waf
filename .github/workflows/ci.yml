@@ -1,0 +1,49 @@
+name: ci
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate Python and shell contracts
+        run: |
+          python3 -m unittest -v tests.test_secure_link_removal
+          bash -n bin/ywaf install.sh tests/harness/run-fault-tests.sh
+          python3 -m py_compile tests/integration_test.py tests/test_secure_link_removal.py
+
+      - name: Start OpenResty validation harness
+        run: docker compose -f tests/harness/docker-compose.yml up --build -d
+
+      - name: Validate OpenResty configuration
+        run: |
+          for attempt in $(seq 1 30); do
+            if docker compose -f tests/harness/docker-compose.yml exec -T ywaf openresty -c /etc/nginx/ywaf/tests/harness/nginx.conf -t; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose -f tests/harness/docker-compose.yml logs
+          exit 1
+
+      - name: Run Lua crypto and cookie tests
+        run: docker compose -f tests/harness/docker-compose.yml exec -T ywaf resty -I /opt/ywaf-src/lua /opt/ywaf-src/tests/lua/crypto_cookie_test.lua
+
+      - name: Run verifier fault tests
+        run: docker compose -f tests/harness/docker-compose.yml exec -T ywaf bash /opt/ywaf-src/tests/harness/run-fault-tests.sh
+
+      - name: Run HTTP integration tests
+        run: python3 tests/integration_test.py http://127.0.0.1:8080
+
+      - name: Stop OpenResty validation harness
+        if: always()
+        run: docker compose -f tests/harness/docker-compose.yml down --volumes --remove-orphans

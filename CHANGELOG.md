@@ -1,0 +1,84 @@
+# Changelog
+
+All notable changes to YoWaye WAF are documented here. Format loosely follows
+[Keep a Changelog](https://keepachangelog.com/); versioning is [SemVer](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+- **One-command installer** `install.sh` (`curl …/install.sh | sudo bash`): detects
+  宝塔/aaPanel/1Panel/plain Linux, verifies the Lua module with
+  actionable guidance, installs the source to `/usr/local/ywaf`, links the CLI,
+  runs `ywaf init`, then shows the detected sites and lets you pick which to
+  protect (Enter = skip). The installer itself never edits Nginx configs.
+  `YWAF_MIRROR` supported for mainland-China downloads. If an unrelated `ywaf`
+  command exists in PATH it is left untouched and the CLI is linked only as
+  `yowaye-waf`.
+- `ywaf detect`: environment report — panel, nginx binary/version, main conf,
+  module capability, vhost dir.
+- `ywaf sites`: list detected site configs (宝塔 vhosts / `sites-enabled` /
+  `conf.d`) with primary domain and protection status.
+- `ywaf enable` now also accepts a **domain** (matched against 宝塔 vhost file
+  names and `server_name` lines), and with no argument opens an **interactive
+  picker** (multi-select by number, domain, or custom conf path).
+- `ywaf enable-http [http.conf]`: insert only the (inert-alone) engine include.
+- Auto-detection: nginx binary across Baota/OpenResty/standard paths; main
+  `http{}` conf from `nginx -V --conf-path`, so `ywaf enable <site.conf>` now
+  needs a single argument.
+- `ywaf enable` proves edits with `nginx -t` and restores its own backups on
+  failure; backups are recorded in a ledger so `ywaf rollback` is exact.
+- `ywaf install` rewrites internal absolute paths when `YWAF_DIR` is non-default
+  (needed for container-mounted layouts like 1Panel).
+- `docs/deploy.md`: per-environment deployment guide (plain Linux, 宝塔/aaPanel,
+  1Panel, Docker, verification, uninstall).
+- Initial open-source scaffold, decoupled from a production Nginx/Symfony hardening deployment.
+- OpenResty/Lua verification core (`lua/waf/`): PoW challenge sign/verify, signed
+  cookies, shared-secret loader.
+- Domain-agnostic Nginx templates: `nginx/engine.conf` (http{}), `nginx/site.conf`
+  (server{}) with `sub_filter` auto-injection and `444` enforcement.
+- Updatable rulesets: bad-UA, scanner-URI, SEO spider allow-list.
+- Generalized silent browser bootstrap (`assets/bootstrap.js`).
+- `bin/ywaf` operator CLI: `install` (assemble layout, idempotent), `gen-secret`
+  (openssl or /dev/urandom, mode 640), `enable` (backup + auto-insert the two
+  include lines), `init`, `test`, `reload`, `rollback`. Exercised by the harness.
+- Bilingual SEO README, SECURITY model, AGPL-3.0 license.
+
+### Changed
+- **Renamed the tool surface `waf` → `ywaf`** to avoid clashing with the Waf
+  build system and other tools: CLI `bin/ywaf` (linked as `/usr/local/bin/ywaf`
+  + `yowaye-waf`), config dir `/etc/nginx/ywaf/`, switches file `ywaf.conf`,
+  source dir `/usr/local/ywaf`, env prefix `YWAF_*`, backup suffix
+  `.ywaf-bak.*`. Internal names are unchanged on purpose (nginx `$waf_*`
+  variables, `waf_*` limit zones, the `waf.*` Lua modules, `/__waf/*`
+  endpoints, the `waf` log_format) — no config migration needed for them.
+  Product name stays **YoWaye WAF**; the GitHub repo stays `yowaye/waf`.
+- **Monitor mode is now fully zero-enforcement.** The site-wide rate/concurrency
+  limiter keys fold in `$waf_mode` and stay empty unless it is `on`, so Nginx
+  skips those limiters entirely in monitor/off mode — a busy site can no longer
+  be rate-limited by a "log-only" install. The `/__waf/*` verify-endpoint
+  limiters remain armed in all modes (they can only match WAF-owned URIs).
+  This closes the former "limits stay active in monitor" M2 caveat.
+- **Breaking (alpha):** `ywaf enable` argument order is now
+  `<domain|server.conf> [http.conf]` — the http conf is optional and auto-detected.
+- HMAC-SHA256 is now implemented from the bundled `resty.sha256` instead of
+  `lua-resty-hmac`. YoWaye WAF depends only on **stock OpenResty** — no luarocks
+  or opm packages required.
+- **Breaking (alpha):** removed the runtime and installer dependency on Nginx's
+  `ngx_http_secure_link_module`. Cookie signing and rewrite-phase verification
+  are now Lua-only HMAC-SHA256 with constant-time comparison. The cookie format
+  changes from keyed MD5, so existing cookies are invalidated on update and
+  browsers silently verify again. Baota/aaPanel users can use the panel's
+  OpenResty build without rebuilding it for the formerly required module.
+- Added regression coverage proving a Lua-only Nginx can run `ywaf init`, that
+  `ywaf detect` reports Lua HMAC-SHA256 cookie verification, and that runtime
+  configuration contains no legacy verifier directives.
+- Shared secret is preloaded in `init_by_lua` (master/root, before privilege
+  drop) so worker processes inherit it and need no read access to the 640 file.
+
+### Notes
+- Validated end-to-end on OpenResty 1.31.1.1 (alpine) via `tests/harness`:
+  `nginx -t` passes; in enforce mode the full status→challenge→verify→verified
+  flow plus `sub_filter` injection PASS AND abusive traffic (bad-bot UA, scanner
+  path, wrong method) is 444-dropped. See `tests/integration_test.py`.
+- Fixed during first live run: Nginx cannot parse two adjacent vars in `if`
+  (now uses a combined `$waf_gate`); removed a duplicate `sub_filter_types`.
