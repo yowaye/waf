@@ -32,10 +32,35 @@ set -euo pipefail
 YWAF_HOME="${YWAF_HOME:-/usr/local/ywaf}"
 YWAF_DIR="${YWAF_DIR:-/etc/nginx/ywaf}"
 YWAF_REF="${YWAF_REF:-main}"
-REPO_URL="${YWAF_MIRROR:-}https://github.com/yowaye/waf"
+YWAF_REPO="https://github.com/yowaye/waf"           # canonical repo, no mirror
+REPO_URL="${YWAF_MIRROR:-}${YWAF_REPO}"
 
 log() { printf '\033[1;32m[ywaf-install]\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31m[ywaf-install] ERROR:\033[0m %s\n' "$*" >&2; exit 1; }
+
+# ---- pure helpers (unit-testable; no side effects) --------------------------
+# ywaf_ref_is_commit REF -> succeeds when REF is a full 40-char git commit SHA.
+ywaf_ref_is_commit() { printf '%s' "${1:-}" | grep -Eq '^[0-9a-f]{40}$'; }
+
+# ywaf_archive_url REF KIND [MIRROR] -> print the GitHub source-archive URL.
+#   KIND=commit     -> /archive/<sha>.tar.gz          (full commit SHA)
+#   KIND=heads|tags -> /archive/refs/<kind>/<ref>.tar.gz  (branch or tag)
+# MIRROR is an optional URL prefix (e.g. https://mirror.ghproxy.com/) and is
+# applied identically to every form, so commit downloads mirror like the rest.
+ywaf_archive_url() {
+    local ref="${1:-}" kind="${2:-}" mirror="${3:-}"
+    case "$kind" in
+        commit)     printf '%s%s/archive/%s.tar.gz\n'         "$mirror" "$YWAF_REPO" "$ref" ;;
+        heads|tags) printf '%s%s/archive/refs/%s/%s.tar.gz\n' "$mirror" "$YWAF_REPO" "$kind" "$ref" ;;
+        *)          return 2 ;;
+    esac
+}
+
+# Test hook: `YWAF_INSTALL_LIB_ONLY=1 . install.sh` loads the helpers above and
+# stops here, so unit tests can call them without running the installer.
+if [ "${YWAF_INSTALL_LIB_ONLY:-0}" = "1" ]; then
+    return 0 2>/dev/null || exit 0
+fi
 
 [ "$(id -u)" -eq 0 ] || die "please run as root (sudo)."
 
@@ -60,13 +85,22 @@ else
     }
     tmp="$(mktemp -d)"
     trap 'rm -rf "$tmp"' EXIT
-    download() {   # <heads|tags> — $YWAF_REF may be a branch or a tag
+    download() {   # <heads|tags|commit> — build the URL from $YWAF_REF + mirror
         rm -rf "$tmp/src"; mkdir -p "$tmp/src"
-        fetch "$REPO_URL/archive/refs/$1/$YWAF_REF.tar.gz" | tar xz -C "$tmp/src"
+        local url
+        url="$(ywaf_archive_url "$YWAF_REF" "$1" "${YWAF_MIRROR:-}")" \
+            || die "internal error: unknown archive kind '$1'"
+        fetch "$url" | tar xz -C "$tmp/src"
     }
-    log "downloading $REPO_URL ($YWAF_REF) ..."
-    download heads || download tags \
-        || die "download failed. In mainland China try: YWAF_MIRROR=https://mirror.ghproxy.com/ bash install.sh"
+    if ywaf_ref_is_commit "$YWAF_REF"; then
+        log "downloading $REPO_URL (commit ${YWAF_REF:0:12}) ..."
+        download commit \
+            || die "download failed (commit $YWAF_REF). In mainland China try: YWAF_MIRROR=https://mirror.ghproxy.com/ bash install.sh"
+    else
+        log "downloading $REPO_URL ($YWAF_REF) ..."
+        download heads || download tags \
+            || die "download failed. In mainland China try: YWAF_MIRROR=https://mirror.ghproxy.com/ bash install.sh"
+    fi
     src="$(find "$tmp/src" -maxdepth 1 -mindepth 1 -type d | head -1)"
     [ -f "$src/bin/ywaf" ] || die "downloaded archive looks wrong (no bin/ywaf)"
     rm -rf "$YWAF_HOME"

@@ -18,8 +18,11 @@ jobs:
       - name: Validate Python and shell contracts
         run: |
           python3 -m unittest -v tests.test_secure_link_removal
-          bash -n bin/ywaf install.sh tests/harness/run-fault-tests.sh
+          bash -n bin/ywaf install.sh tests/harness/run-fault-tests.sh tests/test_install_ref.sh
           python3 -m py_compile tests/integration_test.py tests/test_secure_link_removal.py
+
+      - name: Validate installer ref/mirror URL handling
+        run: bash tests/test_install_ref.sh
 
       - name: Start OpenResty validation harness
         run: docker compose -f tests/harness/docker-compose.yml up --build -d

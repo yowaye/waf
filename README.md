@@ -45,6 +45,19 @@ the interstitial challenge page that hurts UX and SEO.
 
 ## Quick start
 
+### Online install-command generator (recommended for newcomers)
+
+Visit <https://yowaye.com/products/waf/install/>, enter your domain and pick your
+server environment, and it produces a copy-and-review-ready install command.
+
+The generator never collects server passwords and never logs into your server;
+the install runs in monitor mode by default. You can review the full script
+before running it.
+
+Prefer to do it by hand? The `curl` one-command install below still works.
+
+### Manual one-command install
+
 One-command install — detects 宝塔/aaPanel/plain Linux, verifies your Nginx,
 lists your sites and lets you pick which to protect. It never touches your
 Nginx config on its own; every edit is backed up, proven with `nginx -t`, and
