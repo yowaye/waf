@@ -22,7 +22,13 @@
 #      YWAF_ASSUME_LUA=1 (advanced override for verified custom Nginx builds).
 set -euo pipefail
 
-SELF="$(cd "$(dirname "$0")/.." && pwd)"          # repo root (bin/..)
+# Resolve $0 through any symlink (the CLI is linked into /usr/local/bin), so the
+# repo root is the real checkout, not the symlink's parent.
+_ywaf_self="$0"
+if command -v readlink >/dev/null 2>&1; then
+    _ywaf_self="$(readlink -f "$0" 2>/dev/null || echo "$0")"
+fi
+SELF="$(cd "$(dirname "$_ywaf_self")/.." && pwd)" # repo root (bin/..)
 NAME="${0##*/}"                                   # waf, or yowaye-waf if renamed
 YWAF_DIR="${YWAF_DIR:-/etc/nginx/ywaf}"
 SECRET_FILE="${YWAF_SECRET_FILE:-$YWAF_DIR/secret.conf}"
