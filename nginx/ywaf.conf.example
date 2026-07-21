@@ -16,4 +16,18 @@ set $waf_inject "1";
 
 # Set to 1 only if a trusted CDN/reverse proxy sits in front. Requires
 # configuring real_ip in your Nginx build first (see docs/cdn.md). Default 0.
+#
+# IMPORTANT for CDN users (Cloudflare, Tencent EdgeOne, etc.): without real_ip,
+# $remote_addr is the CDN's edge IP, so every visitor shares one rate-limit
+# bucket and one verification identity — real users will block each other. Set
+# up set_real_ip_from / real_ip_header for your CDN, then set this to 1. Also
+# lock your origin firewall to the CDN's origin-pull IP ranges so attackers
+# cannot bypass the CDN and hit the origin directly.
 set $waf_behind_cdn "0";
+
+# ---- Rate-limit tuning (the actual rate= values live in engine.conf) ----
+# Static assets (images/css/js/fonts/media) are auto-excluded from all limits,
+# so only dynamic requests are metered. The defaults suit a typical dynamic
+# site; for a busy store raise waf_global (rate + burst) in engine.conf and
+# site.conf to match your capacity. Start in "monitor" and watch the access log
+# (human=/block=/limit=) before switching to "on".

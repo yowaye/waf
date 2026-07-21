@@ -5,6 +5,21 @@ All notable changes to YoWaye WAF are documented here. Format loosely follows
 
 ## [Unreleased]
 
+### Changed
+- **Rate limiting no longer touches static assets.** Images, CSS, JS, fonts, and
+  media (`$waf_is_static`) are excluded from every site-wide limiter, so an
+  image-heavy page can no longer exhaust the ceiling and return 444 (which
+  browsers surface as `ERR_HTTP2_PROTOCOL_ERROR`). Only dynamic requests are
+  metered.
+- **Sensible site-wide defaults.** The per-host global ceiling went from a
+  chokepoint (`5r/s`, `burst=30`, `conn=20`) to a real volumetric-flood guard
+  (`50r/s`, `burst=100`, `conn=100`), and the verified-user budget from `30r/m`
+  to `120r/m` (`burst=40`). Values remain tunable in `engine.conf`/`site.conf`.
+- **CDN guidance.** `ywaf.conf` documents that CDN deployments (Cloudflare,
+  Tencent EdgeOne, …) must configure `real_ip` before `$waf_behind_cdn=1`, and
+  should lock the origin firewall to the CDN's origin-pull ranges so attackers
+  cannot bypass the CDN and hit the origin directly.
+
 ### Added
 - **One-command installer** `install.sh` (`curl …/install.sh | sudo bash`): detects
   宝塔/aaPanel/1Panel/plain Linux, verifies the Lua module with
