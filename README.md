@@ -120,8 +120,18 @@ HMAC-SHA256 cookie.
 set $waf_mode       "monitor";  # monitor | on | off
 set $waf_pow_level  "3";        # PoW difficulty (leading hex zeroes)
 set $waf_inject     "1";        # auto-inject bootstrap script into HTML
+set $waf_challenge  "0";        # 1 = interstitial "verifying browser" gate (Under-Attack style)
 set $waf_behind_cdn "0";        # set 1 only behind a trusted CDN (needs real_ip)
 ```
+
+**Two verification modes.** By default verification is *silent*: the bootstrap
+script runs a background proof-of-work so real browsers hold a valid cookie
+before they reach expensive endpoints, and unverified traffic is rate-limited.
+Set `$waf_challenge "1"` for a *hard gate*: an unverified browser navigation is
+answered with a lightweight "正在验证浏览器" page that solves the proof-of-work
+and reloads to the real page — bots that don't run JS never reach your app.
+Static assets, search spiders, and API/AJAX (non-HTML) requests always pass
+through untouched. Turn it on when a site is actively scraped or flooded.
 
 ## Status
 

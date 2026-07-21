@@ -5,6 +5,15 @@ All notable changes to YoWaye WAF are documented here. Format loosely follows
 
 ## [Unreleased]
 
+### Added
+- **Interstitial challenge mode** (`set $waf_challenge "1"`). An unverified
+  browser navigation is answered with a lightweight "正在验证浏览器" page that
+  solves the proof-of-work entirely in Nginx/Lua and reloads to the real page
+  once verified — an origin-side equivalent of a CDN "Under Attack" mode, with
+  no business backend. Bots that don't run JavaScript never reach the app.
+  Verified users, search spiders, static assets and API/AJAX (non-HTML) requests
+  pass straight through. Off by default; served from the access phase.
+
 ### Changed
 - **Rate limiting no longer touches static assets.** Images, CSS, JS, fonts, and
   media (`$waf_is_static`) are excluded from every site-wide limiter, so an

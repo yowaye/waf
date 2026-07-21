@@ -100,4 +100,58 @@ function _M.verify()
     return json(200, { ok = true, expiresIn = cookie.TOKEN_TTL })
 end
 
+-- Interstitial challenge page. Self-contained: fetches a challenge, solves the
+-- proof-of-work, posts the solution, then reloads to the original URL (now
+-- verified). A sessionStorage guard prevents reload loops if the issued cookie
+-- cannot validate (e.g. IP/UA mismatch behind an unconfigured proxy).
+local CHALLENGE_PAGE = [==[<!doctype html>
+<html lang="zh"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta http-equiv="Cache-Control" content="no-store">
+<title>正在验证浏览器</title>
+<style>body{font-family:system-ui,-apple-system,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;background:#f4f6f8;color:#1f2937}main{padding:32px 36px;text-align:center;background:#fff;border-radius:14px;box-shadow:0 12px 36px #0002;max-width:90%}h1{font-size:19px;margin:0 0 8px}p{margin:0;color:#6b7280;line-height:1.6;font-size:14px}.s{width:28px;height:28px;border:3px solid #e5e7eb;border-top-color:#1f5f4f;border-radius:50%;margin:0 auto 18px;animation:r .8s linear infinite}@keyframes r{to{transform:rotate(360deg)}}</style>
+</head><body>
+<main><div class="s"></div><h1>正在验证浏览器…</h1><p id="m">验证完成后将自动返回，请勿刷新。</p></main>
+<script>
+(function(){
+  var m=document.getElementById('m');
+  function fail(t){m.textContent=t}
+  if(!window.crypto||!crypto.subtle||!window.TextEncoder){return fail('请使用现代浏览器访问。')}
+  var k='ywaf_gate_v1',now=Date.now(),last=0;
+  try{last=Number(sessionStorage.getItem(k)||0)}catch(e){}
+  if(last&&now-last<15000){return fail('验证已完成但页面未放行，请刷新重试，或检查浏览器 Cookie 与系统时间。')}
+  var enc=new TextEncoder();
+  function sleep(ms){return new Promise(function(r){setTimeout(r,ms)})}
+  function sha(v){return crypto.subtle.digest('SHA-256',enc.encode(v)).then(function(b){return Array.prototype.map.call(new Uint8Array(b),function(x){return x.toString(16).padStart(2,'0')}).join('')})}
+  function solve(c){var p=new Array(Number(c.hexZeroes)+1).join('0'),mx=Number(c.maxSolution),n=0;return(function nx(){if(n>mx)return Promise.reject();var i=n++;return sha(c.nonce+':'+i).then(function(d){if(d.slice(0,p.length)===p)return i;return i%512===0?sleep(0).then(nx):nx()})})()}
+  function run(){return fetch('/__waf/challenge',{cache:'no-store',credentials:'same-origin',headers:{Accept:'application/json'}}).then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(c){if(c.verified)return true;return solve(c).then(function(s){return fetch('/__waf/verify',{method:'POST',cache:'no-store',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({nonce:c.nonce,expires:c.expires,signature:c.signature,solution:s})})}).then(function(r){return r.ok})})}
+  function go(t){run().then(function(ok){if(ok){try{sessionStorage.setItem(k,String(Date.now()))}catch(e){}location.reload();return}if(t>0)setTimeout(function(){go(t-1)},1200);else fail('验证未通过，请刷新重试。')}).catch(function(){if(t>0)setTimeout(function(){go(t-1)},1200);else fail('验证失败，请刷新重试。')})}
+  go(3);
+}());
+</script></body></html>]==]
+
+-- access-phase gate: serve the interstitial to unverified browser navigations
+-- when $waf_challenge = "1". Verified users, spiders, static assets, non-HTML
+-- (API/AJAX) requests and /__waf/* endpoints all pass straight through.
+function _M.gate()
+    if ngx.var.waf_challenge ~= "1"      then return end   -- feature off (default)
+    if ngx.var.waf_verified == "1"       then return end   -- already verified
+    local uri = ngx.var.uri or ""
+    if uri:sub(1, 7) == "/__waf/"        then return end   -- WAF's own endpoints
+    if ngx.var.request_method ~= "GET"   then return end   -- only navigations
+    if ngx.var.waf_is_static == "1"      then return end   -- static assets
+    if ngx.var.is_spider == "1"          then return end   -- SEO allowlist
+    local accept = ngx.var.http_accept or ""
+    if not accept:find("text/html", 1, true) then return end  -- only HTML pages
+
+    ngx.status = 200
+    ngx.header["Content-Type"]           = "text/html; charset=utf-8"
+    ngx.header["Cache-Control"]          = "no-store, no-cache, must-revalidate, max-age=0"
+    ngx.header["X-Robots-Tag"]           = "noindex, nofollow, noarchive"
+    ngx.header["X-Content-Type-Options"] = "nosniff"
+    ngx.print(CHALLENGE_PAGE)
+    return ngx.exit(200)
+end
+
 return _M
