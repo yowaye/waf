@@ -57,7 +57,7 @@ local function signature(secret, expires, id, ip, ua)
 end
 
 -- Returns a list of Set-Cookie header strings, or (nil, err).
-function _M.issue(secret, ip, ua, now_override)
+function _M.issue(secret, ip, ua, now_override, domain)
     if not valid_secret(secret) then
         return nil, "invalid cookie secret"
     end
@@ -78,7 +78,18 @@ function _M.issue(secret, ip, ua, now_override)
         return nil, "cookie HMAC unavailable"
     end
 
-    local common = "; Path=/; Secure; SameSite=Lax"
+    -- Optional parent-domain scope so one verification covers every subdomain
+    -- (".example.com" shared by www./search./item./…). Operator-controlled via
+    -- $waf_cookie_domain; host-only when unset. The domain is NOT part of the
+    -- HMAC, so a cookie issued on one host validates on the others (identity is
+    -- IP+UA) — the intended single-sign-across-subdomains behaviour.
+    if type(domain) ~= "string" then
+        local ok, v = pcall(function() return ngx.var.waf_cookie_domain end)
+        domain = (ok and type(v) == "string") and v or ""
+    end
+    if domain:match("^[%w%.%-]+$") == nil then domain = "" end
+    local scope = (domain ~= "") and ("; Domain=" .. domain) or ""
+    local common = "; Path=/" .. scope .. "; Secure; SameSite=Lax"
     local http_only = common .. "; HttpOnly"
     local gmt = ngx.cookie_time(expires)
 

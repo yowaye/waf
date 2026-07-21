@@ -27,7 +27,7 @@ function _M.request_state()
             hv_id = ngx.var.cookie_hv_id,
             hv_exp = ngx.var.cookie_hv_exp,
             hv_sig = ngx.var.cookie_hv_sig,
-        }, ngx.var.remote_addr, ngx.var.http_user_agent)
+        }, require("waf.clientip").get(), ngx.var.http_user_agent)
 
         if operational_error then
             return false, true

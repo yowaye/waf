@@ -28,7 +28,7 @@ end
 local function identity()
     -- No CDN/proxy in the default deployment: use the direct connection values,
     -- the same ones the request verifier binds into the cookie signature.
-    return ngx.var.remote_addr or "", ngx.var.http_user_agent or ""
+    return (require("waf.clientip").get()), ngx.var.http_user_agent or ""
 end
 
 local function get_secret()

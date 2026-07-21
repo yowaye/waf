@@ -34,6 +34,14 @@ set $waf_challenge "0";
 # cannot bypass the CDN and hit the origin directly.
 set $waf_behind_cdn "0";
 
+# Parent-domain scope for the verification cookie. Leave empty (default) and the
+# cookie is host-only, so a visitor is re-challenged on every subdomain. Set it
+# to your registrable domain with a leading dot — e.g. ".example.com" — and a
+# single verification then covers www./search./item./… (all subdomains served
+# by this WAF). The domain is not part of the cookie signature, so this is safe:
+# identity is still bound to IP + User-Agent.
+set $waf_cookie_domain "";
+
 # ---- Rate-limit tuning (the actual rate= values live in engine.conf) ----
 # Static assets (images/css/js/fonts/media) are auto-excluded from all limits,
 # so only dynamic requests are metered. The defaults suit a typical dynamic
