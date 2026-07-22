@@ -14,24 +14,26 @@ set $waf_pow_level "3";
 # Auto-inject the bootstrap <script> into HTML responses (1 = on, 0 = off).
 set $waf_inject "1";
 
-# Interstitial challenge (0 = off default, 1 = on). When 1, an unverified
-# browser page load is answered with a "正在验证浏览器" page that solves the
-# proof-of-work and then reloads to the real page (like Cloudflare "Under
-# Attack"). Bots that don't run JS never get through to PHP. Verified users,
-# search spiders, static assets and API/AJAX (non-HTML) requests are unaffected.
-# Turn this on when a site is being scraped/flooded and you want hard blocking
-# rather than the silent background verification; combine with $waf_mode "on".
-set $waf_challenge "0";
+# Interstitial challenge ("正在验证浏览器" page that solves the proof-of-work and
+# reloads to the real page, like Cloudflare "Under Attack"). It is controlled
+# PER HOST, not here: list the hosts to protect in challenge-hosts.conf (or run
+# `ywaf challenge on <domain>`). Hosts not listed get the silent verification
+# only; bots that don't run JS never reach PHP on protected hosts. There is no
+# global switch to set in this file — the host list is the switch.
 
-# Set to 1 only if a trusted CDN/reverse proxy sits in front. Requires
-# configuring real_ip in your Nginx build first (see docs/cdn.md). Default 0.
+# Set to 1 when a trusted CDN/reverse proxy sits in front (Cloudflare, Tencent
+# EdgeOne, ...). Default 0.
 #
-# IMPORTANT for CDN users (Cloudflare, Tencent EdgeOne, etc.): without real_ip,
-# $remote_addr is the CDN's edge IP, so every visitor shares one rate-limit
-# bucket and one verification identity — real users will block each other. Set
-# up set_real_ip_from / real_ip_header for your CDN, then set this to 1. Also
-# lock your origin firewall to the CDN's origin-pull IP ranges so attackers
-# cannot bypass the CDN and hit the origin directly.
+# When 1, the WAF binds the challenge, the verification cookie and the per-IP
+# rate-limit key to the FORWARDED client IP (X-Forwarded-For / EO-Client-IP /
+# X-Real-IP) instead of the direct peer. Behind a CDN $remote_addr is the edge
+# node — shared by many users — so keying on it makes real users block each
+# other (challenge loops, one shared rate bucket). No real_ip module required.
+#
+# IMPORTANT: never block or rate-limit by IP at the origin behind a CDN — you
+# would throttle a whole edge node (hundreds of real users) as one client. Do
+# that at the edge instead. Optionally lock the origin firewall to the CDN's
+# origin-pull ranges so attackers cannot bypass the CDN and hit the origin.
 set $waf_behind_cdn "0";
 
 # Parent-domain scope for the verification cookie. Leave empty (default) and the

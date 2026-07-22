@@ -1,0 +1,20 @@
+# YoWaye WAF — hosts that get the interstitial "verifying browser" challenge.
+#
+# One host per line, in the form:   <host> 1;
+# Hosts NOT listed here get NO challenge. An empty file = challenge off for all.
+# A leading dot wildcards every subdomain of that domain.
+#
+# `ywaf install` copies this to challenge-hosts.conf once and never overwrites
+# your copy on update. Manage it with the CLI (then reload):
+#
+#   ywaf challenge on  example.com          # protect this exact host
+#   ywaf challenge on  .example.com         # example.com + every subdomain
+#   ywaf challenge off example.com
+#   ywaf challenge list
+#   ywaf reload
+#
+# ...or edit by hand — uncomment / add lines like these:
+#
+#   example.com          1;
+#   www.example.com      1;
+#   .example.com         1;

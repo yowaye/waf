@@ -6,15 +6,34 @@ All notable changes to YoWaye WAF are documented here. Format loosely follows
 ## [Unreleased]
 
 ### Added
-- **Interstitial challenge mode** (`set $waf_challenge "1"`). An unverified
-  browser navigation is answered with a lightweight "正在验证浏览器" page that
-  solves the proof-of-work entirely in Nginx/Lua and reloads to the real page
-  once verified — an origin-side equivalent of a CDN "Under Attack" mode, with
-  no business backend. Bots that don't run JavaScript never reach the app.
-  Verified users, search spiders, static assets and API/AJAX (non-HTML) requests
-  pass straight through. Off by default; served from the access phase.
+- **Interstitial challenge mode.** An unverified browser navigation is answered
+  with a lightweight "正在验证浏览器" page that solves the proof-of-work entirely
+  in Nginx/Lua and reloads to the real page once verified — an origin-side
+  equivalent of a CDN "Under Attack" mode, with no business backend. Bots that
+  don't run JavaScript never reach the app. Verified users, search spiders,
+  static assets and API/AJAX (non-HTML) requests pass straight through. Off by
+  default; served from the access phase.
+- **Per-host challenge control.** The interstitial is enabled per host via
+  `challenge-hosts.conf` (one `host 1;` per line; a leading dot wildcards all
+  subdomains) instead of a single global switch — list the hosts to protect and
+  the rest get only the silent verification. Manage it with
+  `ywaf challenge on <domain>` / `off <domain>` / `list`, then `ywaf reload`.
+- **CDN-aware identity.** Behind a trusted CDN (`$waf_behind_cdn "1"`) the origin
+  peer is the edge node, shared by many users. A new `waf.clientip` module binds
+  the PoW challenge and verification cookie to the forwarded client IP
+  (X-Forwarded-For / EO-Client-IP / X-Real-IP), and the per-IP verification
+  rate-limit keys on that real IP (`$waf_real_ip`) instead of the edge peer — so
+  one busy edge node is no longer throttled as a single client (which had
+  surfaced as 522s and challenge loops for whole groups of real users).
+- **Parent-domain cookie** (`$waf_cookie_domain`, e.g. `.example.com`) so one
+  verification covers every subdomain instead of re-challenging per host; the
+  domain is not part of the cookie signature (identity stays IP + UA).
 
 ### Changed
+- **Breaking (alpha):** the interstitial is now controlled per host in
+  `challenge-hosts.conf`, not by a global `set $waf_challenge`. `ywaf install`
+  comments out any legacy `set $waf_challenge` in your `ywaf.conf` and seeds an
+  empty `challenge-hosts.conf` (challenge stays off until you add a host).
 - **Rate limiting no longer touches static assets.** Images, CSS, JS, fonts, and
   media (`$waf_is_static`) are excluded from every site-wide limiter, so an
   image-heavy page can no longer exhaust the ceiling and return 444 (which

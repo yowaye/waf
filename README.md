@@ -120,18 +120,28 @@ HMAC-SHA256 cookie.
 set $waf_mode       "monitor";  # monitor | on | off
 set $waf_pow_level  "3";        # PoW difficulty (leading hex zeroes)
 set $waf_inject     "1";        # auto-inject bootstrap script into HTML
-set $waf_challenge  "0";        # 1 = interstitial "verifying browser" gate (Under-Attack style)
-set $waf_behind_cdn "0";        # set 1 only behind a trusted CDN (needs real_ip)
+set $waf_behind_cdn "0";        # 1 behind a trusted CDN — bind identity/limits to the forwarded client IP
 ```
+
+The interstitial "hard gate" is enabled **per host**, not with a switch here —
+see below.
 
 **Two verification modes.** By default verification is *silent*: the bootstrap
 script runs a background proof-of-work so real browsers hold a valid cookie
 before they reach expensive endpoints, and unverified traffic is rate-limited.
-Set `$waf_challenge "1"` for a *hard gate*: an unverified browser navigation is
+For a *hard gate*, protect a host with `ywaf challenge on <domain>` (stored in
+`challenge-hosts.conf`): an unverified browser navigation to that host is
 answered with a lightweight "正在验证浏览器" page that solves the proof-of-work
 and reloads to the real page — bots that don't run JS never reach your app.
 Static assets, search spiders, and API/AJAX (non-HTML) requests always pass
-through untouched. Turn it on when a site is actively scraped or flooded.
+through untouched. Turn it on for hosts that are actively scraped or flooded.
+
+**Behind a CDN.** Set `$waf_behind_cdn "1"` and the WAF reads the real client IP
+from the forwarded header (X-Forwarded-For / EO-Client-IP / X-Real-IP) for the
+challenge, the cookie, and the per-IP rate-limit key — because the origin's
+direct peer is the CDN edge node, shared by many users. Never block or
+rate-limit by IP at the origin behind a CDN (you would throttle a whole edge
+node — hundreds of real users — as one client); do that at the edge instead.
 
 ## Status
 

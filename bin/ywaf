@@ -177,6 +177,12 @@ cmd_install() {
     cp "$SELF/nginx/site.conf"   "$YWAF_DIR/site.conf"
     cp "$SELF/nginx/ywaf.conf.example" "$YWAF_DIR/ywaf.conf.example"
     [ -f "$YWAF_DIR/ywaf.conf" ] || cp "$SELF/nginx/ywaf.conf.example" "$YWAF_DIR/ywaf.conf"
+    cp "$SELF/nginx/challenge-hosts.conf.example" "$YWAF_DIR/challenge-hosts.conf.example"
+    [ -f "$YWAF_DIR/challenge-hosts.conf" ] || cp "$SELF/nginx/challenge-hosts.conf.example" "$YWAF_DIR/challenge-hosts.conf"
+    if grep -qE '^[[:space:]]*set[[:space:]]+\$waf_challenge' "$YWAF_DIR/ywaf.conf" 2>/dev/null; then
+        sed -i 's/^\([[:space:]]*set[[:space:]]\+\$waf_challenge\)/# \1/' "$YWAF_DIR/ywaf.conf"
+        log "migrated: commented legacy 'set \$waf_challenge' (now per-host via challenge-hosts.conf)"
+    fi
     if [ "$YWAF_DIR" != "/etc/nginx/ywaf" ]; then
         local f
         for f in "$YWAF_DIR/engine.conf" "$YWAF_DIR/site.conf"; do
@@ -311,6 +317,43 @@ cmd_enable_interactive() {
 cmd_test()   { "$NGINX_BIN" -t; }
 cmd_reload() { "$NGINX_BIN" -t && "$NGINX_BIN" -s reload && log "reloaded."; }
 
+cmd_challenge() {   # list | on <domain> | off <domain>
+    local file="$YWAF_DIR/challenge-hosts.conf"
+    local action="${1:-list}" domain="${2:-}" re
+    case "$action" in
+        list)
+            if grep -qsvE '^[[:space:]]*(#|$)' "$file"; then
+                log "interstitial challenge is ON for:"
+                grep -vE '^[[:space:]]*(#|$)' "$file" | sed 's/[[:space:]]*1;[[:space:]]*$//; s/^[[:space:]]*/  /'
+            else
+                log "interstitial challenge is OFF for all hosts (no entries in challenge-hosts.conf)"
+            fi
+            ;;
+        on|add)
+            [ -n "$domain" ] || die "usage: $NAME challenge on <domain>"
+            touch "$file"; re="^[[:space:]]*${domain//./\\.}[[:space:]]+1;"
+            if grep -qE "$re" "$file"; then
+                log "$domain is already protected"
+            else
+                printf '%s 1;\n' "$domain" >> "$file"
+                log "challenge enabled for $domain — run '$NAME reload' to activate"
+            fi
+            ;;
+        off|remove|rm)
+            [ -n "$domain" ] || die "usage: $NAME challenge off <domain>"
+            [ -f "$file" ] || die "no challenge-hosts.conf yet — nothing to remove"
+            re="^[[:space:]]*${domain//./\\.}[[:space:]]+1;[[:space:]]*$"
+            if grep -qE "$re" "$file"; then
+                grep -vE "$re" "$file" > "$file.tmp" && mv "$file.tmp" "$file"
+                log "challenge disabled for $domain — run '$NAME reload' to activate"
+            else
+                log "$domain was not in the list"
+            fi
+            ;;
+        *) die "usage: $NAME challenge [list | on <domain> | off <domain>]" ;;
+    esac
+}
+
 cmd_init() {
     require_capable_nginx
     cmd_install
@@ -355,6 +398,7 @@ case "${1:-}" in
     init)        cmd_init ;;
     test)        cmd_test ;;
     reload)      cmd_reload ;;
+    challenge)   shift; cmd_challenge "$@" ;;
     rollback)    cmd_rollback ;;
     *) cat <<EOF
 YoWaye WAF CLI
@@ -369,6 +413,7 @@ YoWaye WAF CLI
   $NAME init                          detect Nginx, install, gen-secret, guide
   $NAME test                          nginx -t
   $NAME reload                        nginx -t && reload
+  $NAME challenge [list|on <d>|off <d>]  enable/disable the interstitial per host
   $NAME rollback                      restore latest enable backup
 EOF
     ;;
