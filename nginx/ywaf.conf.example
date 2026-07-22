@@ -36,6 +36,12 @@ set $waf_inject "1";
 # origin-pull ranges so attackers cannot bypass the CDN and hit the origin.
 set $waf_behind_cdn "0";
 
+# Attribution link on the interstitial challenge page (1 = show, 0 = hide).
+# The open-source tier shows a small "Protected by YoWaye WAF" link on the
+# "verifying browser" page — it is a link (opens in a new tab), never a redirect
+# of your visitors. Set to 0 for the commercial / white-label tier. Default 1.
+set $waf_branding "1";
+
 # Parent-domain scope for the verification cookie. Leave empty (default) and the
 # cookie is host-only, so a visitor is re-challenged on every subdomain. Set it
 # to your registrable domain with a leading dot — e.g. ".example.com" — and a

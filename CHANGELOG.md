@@ -28,6 +28,11 @@ All notable changes to YoWaye WAF are documented here. Format loosely follows
 - **Parent-domain cookie** (`$waf_cookie_domain`, e.g. `.example.com`) so one
   verification covers every subdomain instead of re-challenging per host; the
   domain is not part of the cookie signature (identity stays IP + UA).
+- **Localized interstitial + attribution.** The challenge page renders in English
+  by default and switches to Chinese when the visitor's `Accept-Language` prefers
+  it. It shows a small "Protected by YoWaye WAF" link — a link that opens in a new
+  tab, never a redirect of your visitors. Hide it with `set $waf_branding "0"`
+  (commercial / white-label tier).
 
 ### Changed
 - **Breaking (alpha):** the interstitial is now controlled per host in
