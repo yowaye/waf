@@ -16,3 +16,6 @@ node_modules/
 __pycache__/
 *.pyc
 .worktrees/
+
+# Internal dev-agent instructions — not part of the published product
+AGENTS.md
