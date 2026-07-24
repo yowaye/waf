@@ -62,6 +62,13 @@ Every mutation:
 
 The CLI never prints or stores unrelated configuration values.
 
+Allow-file backups are separate from the existing `ywaf enable` backup ledger:
+that ledger tracks vhost/main-config edits, whereas these backups track
+operator policy files. A successful allow mutation keeps its timestamped
+same-directory backup for manual recovery. A failed mutation automatically
+restores that backup and reports both paths. This feature does not add another
+general rollback command.
+
 ## Persistent configuration
 
 Two operator-owned files live under `YWAF_DIR`:
@@ -125,6 +132,22 @@ optional slash with a decimal prefix length. Obvious malformed/injection input
 is rejected before file I/O. Nginx `geo` parsing during the mandatory `nginx -t`
 is the final authority for address and prefix validity.
 
+The CLI uses a deterministic textual identity:
+
+- IPv4 octets must be decimal without leading zeroes. A bare IPv4 address is
+  stored as `/32`.
+- IPv6 input is lowercased. A bare IPv6 address is stored as `/128`; otherwise
+  its compressed/expanded spelling is retained.
+- CIDR prefix text is normalized to decimal without leading zeroes.
+- `remove` applies the same normalization as `add`.
+
+Equivalent IPv6/CIDR networks written with different valid spellings are not
+silently merged; they remain separate explicit rules. This avoids introducing
+an external IP-normalization dependency. Listing prints the exact stored
+identity so the operator can remove it unambiguously. Prefix `/0` is rejected:
+such a global exception must be expressed by changing the WAF mode, not hidden
+in an allow file.
+
 Source matching uses `$remote_addr`, not an untrusted raw forwarding header. A
 deployment behind a CDN or reverse proxy must configure Nginx `real_ip` with
 trusted proxy ranges before source exceptions can match the original client.
@@ -163,6 +186,19 @@ $waf_full_bypass
 
 The names describe enforcement exceptions, not authorization.
 
+Precedence is explicit:
+
+- Within host rules, Nginx specificity wins: an exact host overrides a leading-
+  dot wildcard, and the most-specific wildcard wins.
+- Within source rules, Nginx `geo` specificity wins: the longest matching CIDR
+  overrides a broader CIDR.
+- Between the resulting host and source policies, the stronger numeric level
+  wins (`full` over `rate` over none).
+
+This permits an operator to narrow a broad rule deliberately while preventing
+a weaker host policy from downgrading a stronger trusted-source match (or vice
+versa).
+
 ### Rate policy
 
 `rate` and `full` both make every ordinary site-wide limit key empty:
@@ -193,6 +229,14 @@ otherwise have matched.
 `rate` does not bypass categorical enforcement or the interstitial. This makes
 it safe for ordinary machine API hosts while retaining scanner and bad-client
 protection.
+
+Categorical enforcement is split into ordinary-site and WAF-endpoint guards.
+`full` may bypass bad-UA and scanner-path enforcement for ordinary site
+traffic, but it never bypasses `$waf_bad_method` on `/__waf/*`. The current mode
+contract remains intact: wrong verification methods are categorically rejected
+only in `on`, while verification request/connection safety limits remain armed
+in every mode and every allow policy. A `full` exception cannot turn the public
+verification endpoints into unrestricted endpoints.
 
 ### Observability
 
@@ -230,6 +274,9 @@ must not be mixed into site discovery or enable/rollback logic.
   `ywaf install`.
 - Invalid host, source, mode, or extra argument exits nonzero before mutation.
 - A failed temporary write leaves the live file untouched.
+- Candidate files are created in the same directory as the live file, inherit
+  its owner, group, and permission mode, and replace it with a same-filesystem
+  atomic rename.
 - A failed atomic replacement reports the backup location.
 - A failed `nginx -t` restores the exact prior file and reruns `nginx -t` to
   report whether the restored state is healthy.
@@ -293,8 +340,37 @@ The changelog entry is generic:
 - A challenge-enabled `rate` host still receives the interstitial.
 - A challenge-enabled `full` host bypasses the interstitial.
 - `/__waf/challenge` and `/__waf/verify` safety limits remain active.
+- Wrong methods on every `/__waf/*` endpoint retain their mode-dependent
+  categorical behavior under both full host and full source exceptions.
 - Access logs expose `allow=0`, `allow=1`, or `allow=2`.
 - The unverified key differs across hosts for the same User-Agent.
+- Exact hosts override leading-dot wildcards; the most-specific source CIDR
+  overrides a broader source CIDR.
+- Host-rate/source-full resolves to full; host-full/source-rate resolves to
+  full.
+- Spoofed `X-Forwarded-For`, `X-Real-IP`, `EO-Client-IP`, and
+  `EO-Connecting-IP` headers cannot activate a source exception on a direct
+  origin request.
+- A request through a proxy configured with trusted Nginx `real_ip` ranges can
+  activate a source exception using the resulting `$remote_addr`.
+
+### Mode matrix
+
+| WAF mode | No exception | `rate` | `full` |
+|---|---|---|---|
+| `on` ordinary limits | armed | skipped | skipped |
+| `on` bad-UA/scanner | enforced | enforced | skipped |
+| `on` interstitial | per host | per host | skipped |
+| `monitor` ordinary limits | disarmed | disarmed | disarmed |
+| `monitor` bad-UA/scanner | log only | log only | log only |
+| `monitor` interstitial | independently per host | independently per host | skipped |
+| `off` ordinary enforcement | disarmed | disarmed | disarmed |
+| Any mode `/__waf/*` safety limits | armed | armed | armed |
+
+Leading-dot host rules must contain at least two labels after the dot, which
+rejects obviously over-broad entries such as `.com`. This is a conservative
+syntax guard, not a bundled public-suffix database; documentation warns
+operators to scope wildcard exceptions narrowly.
 
 Run the existing shell, Python, Lua, fault-path, configuration, and HTTP
 integration suites to ensure no regression in monitor mode, signed cookies,
