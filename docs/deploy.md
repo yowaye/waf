@@ -34,11 +34,38 @@ sudo /usr/local/bin/yowaye-waf test
 curl -fsSL https://raw.githubusercontent.com/yowaye/waf/main/install.sh | sudo bash
 ```
 
-Mainland China (GitHub unreachable/slow):
+Mainland China (GitHub unreachable/slow) — set `YWAF_MIRROR` to a GitHub proxy
+prefix. The **same prefix must appear twice**: once in the `curl` URL that fetches
+this script, and once in `YWAF_MIRROR` so the script can fetch the source archive
+through it too.
 
 ```bash
-curl -fsSL https://mirror.ghproxy.com/https://raw.githubusercontent.com/yowaye/waf/main/install.sh \
-  | sudo YWAF_MIRROR=https://mirror.ghproxy.com/ bash
+curl -fsSL https://<mirror>/https://raw.githubusercontent.com/yowaye/waf/main/install.sh \
+  | sudo YWAF_MIRROR=https://<mirror>/ bash
+```
+
+Public GitHub proxies come and go, and a dead one fails with `curl: (35)`,
+`curl: (52)`, or `unexpected end of file` from `tar`. Probe before installing and
+use whichever answers `200`:
+
+```bash
+RAW=https://raw.githubusercontent.com/yowaye/waf/main/install.sh
+for m in https://ghfast.top/ https://ghproxy.net/ https://gh-proxy.com/; do
+  printf '%s -> ' "$m"
+  curl -sS -m 12 -o /dev/null -w '%{http_code}\n' "${m}${RAW}" || echo FAIL
+done
+```
+
+If every mirror fails, install offline: clone or download the repository on a
+machine that can reach GitHub, copy it to the server, and run the script from the
+copy. It detects a local checkout and skips all downloading.
+
+```bash
+# on a machine with GitHub access
+git clone https://github.com/yowaye/waf && tar czf ywaf-src.tar.gz waf
+scp ywaf-src.tar.gz user@server:/root/
+# on the server
+tar xzf /root/ywaf-src.tar.gz -C /root && sudo bash /root/waf/install.sh
 ```
 
 > Use the pipe form, not `sudo bash <(curl …)`: `sudo` closes inherited file
@@ -171,6 +198,43 @@ RUN apk add --no-cache bash \
 `tests/harness/` contains the exact compose + Dockerfile setup the integration
 tests run against — copy from there.
 
+## Migrating from a hand-rolled anti-bot setup
+
+If the server already runs a hand-written anti-scraping layer — UA/scanner `map`
+blocks, a `secure_link` cookie check, a custom verification endpoint — it must be
+removed, not kept alongside YoWaye WAF.
+
+**They cannot coexist.** A legacy ruleset almost always defines the same variable
+names this WAF defines (`$bad_ua`, `$scanner_uri`). Nginx rejects a second `map`
+for an existing variable, so `nginx -t` fails outright while both are enabled.
+
+Order matters more than anything else here:
+
+1. **Install and enable YoWaye WAF first**, while the legacy layer is still
+   serving. It stays in `monitor` and changes nothing.
+2. Remove the legacy blocks from the `http {}` conf and every vhost: its `map`
+   definitions, `limit_req`/`limit_conn` lines referencing legacy zones, its
+   verification `location` blocks, `secure_link`/`secure_link_md5`, and any
+   `log_format`/`access_log if=` clause referencing legacy variables.
+3. `nginx -t`, reload, confirm the site serves normally.
+4. Switch to `on` — and for a site whose expensive pages are actively scraped,
+   turn on the interstitial for the host that receives the traffic.
+
+> **Never leave a protection gap.** Removing the old layer before this WAF is
+> live and enforcing exposes an already-targeted site with no protection at all.
+> On a heavily scraped site, minutes are enough for crawler traffic to saturate
+> the PHP-FPM/app worker pool and take the site down with `502`.
+
+Two traps specific to panel servers:
+
+- Switching the panel's Nginx version **rebuilds its `conf/` directory** and
+  deletes any hand-placed include files, while vhosts keep referencing them —
+  `nginx: [emerg] open() ".../agent_deny.conf" failed (2: No such file or
+  directory)`. Comment out those include lines; do not restore the files.
+- A legacy `log_format` may reference variables that no longer resolve (for
+  example `$secure_link` on a build without that module). Redefine the format
+  with built-ins only, rather than uncommenting the old one.
+
 ## Verify it's working
 
 ```bash
@@ -189,6 +253,135 @@ Verified cookies are checked by server rewrite-phase Lua using HMAC-SHA256 and
 are bound to the client IP plus the full User-Agent. Updating from the former
 MD5 cookie format invalidates existing cookies; browsers silently complete PoW
 again and receive the new format. This is expected and needs no user action.
+
+## Troubleshooting
+
+### `nginx: [emerg] unknown "waf_mode" variable`
+
+Two unrelated causes produce this identical message.
+
+**The includes are half-wired.** `$waf_mode` is set in `ywaf.conf`, which
+`site.conf` includes; `engine.conf` reads it. If `engine.conf` is in `http {}`
+but no `server {}` includes `site.conf`, nothing defines the variable. **The two
+includes are only valid as a pair.** Re-run `ywaf enable <domain>` to restore both.
+This happens after a panel Nginx version switch rewrites vhosts.
+
+**Or `nginx -t` ran without `sudo`.** An unprivileged user cannot read the panel's
+vhost directory, so `include .../vhost/nginx/*.conf` silently expands to nothing,
+`site.conf` never loads, and the variable is undefined — **while the on-disk
+configuration is perfectly valid**. The giveaway is these lines above the error:
+
+```text
+nginx: [alert] could not open error log file ... (13: Permission denied)
+[warn] the "user" directive makes sense only if the master process runs with
+       super-user privileges, ignored
+```
+
+Always test with `sudo`.
+
+### Edits to the main conf have no effect
+
+The Nginx binary may read a different `nginx.conf` than the panel writes — a
+version switch can leave a build whose compile prefix has an extra path segment
+(for example `.../nginx/nginx/conf/nginx.conf`). Both files can have identical
+size and timestamp, which makes this easy to miss. The binary is the only
+authority:
+
+```bash
+sudo <nginx-binary> -V 2>&1 | tr ' ' '\n' | grep -- '--conf-path='
+```
+
+Edit the file it reports. Until the build is reinstalled with a correct prefix,
+keep the panel-visible copy and the real one in sync.
+
+### `sudo: ywaf: command not found`
+
+`sudo` resets `PATH` and drops `/usr/local/bin`. Use the full path. If the host
+has more than one Nginx binary, also pin the right one — auto-detection may pick
+a non-Lua build and report "this Nginx lacks the Lua module":
+
+```bash
+sudo env NGINX_BIN=/path/to/openresty/sbin/nginx /usr/local/bin/ywaf <command>
+```
+
+To test and reload, call the Nginx binary directly; it needs no CLI lookup:
+
+```bash
+sudo /path/to/openresty/sbin/nginx -t && sudo /path/to/openresty/sbin/nginx -s reload
+```
+
+### The interstitial is enabled but traffic still reaches the app
+
+Host matching is **exact**. `challenge-hosts.conf` is a `map $host` with
+`hostnames`, so an entry for the apex does **not** cover `www`:
+
+| Entry | Matches |
+|---|---|
+| `example.com 1;` | the apex only — **not** `www.example.com` |
+| `www.example.com 1;` | that exact host only |
+| `.example.com 1;` | the apex **and** every subdomain |
+
+Check which host the traffic actually uses (the `host:` field in an app or error
+log entry), then list that host:
+
+```bash
+ywaf challenge list
+ywaf challenge off example.com
+ywaf challenge on  www.example.com
+ywaf reload
+```
+
+Hosts that are not listed get no interstitial, which is how you exempt an API or
+image subdomain that shares one `server {}` block.
+
+### `502 Bad Gateway` under crawler load
+
+A `502` here usually does **not** mean the PHP/app process manager is down. Check
+whether its worker pool is simply saturated:
+
+```bash
+ps aux | grep 'pool www' | grep -v grep | wc -l    # at/near pm.max_children?
+```
+
+Workers stuck in `R`/`D` state with upstream errors like
+`connect() to unix:/…sock failed (11: Resource temporarily unavailable)` mean the
+pool is full and Nginx cannot hand off new requests. High load average with idle
+CPU points at database wait, not CPU exhaustion — typical of crawlers hitting
+expensive filtered search or catalogue queries.
+
+Put the WAF in front **before** restarting the pool, so the restarted workers are
+not immediately saturated again:
+
+```bash
+# enforce + interstitial for the affected host, then reload Nginx, then:
+sudo /etc/init.d/php-fpm-<version> restart
+```
+
+### Rate-limit hits do not appear in the error log
+
+Limiter events are logged at `notice`. A server-wide `error_log … crit;` discards
+them, so grepping for `limiting requests` legitimately returns nothing even while
+limiting is active. Use the access log instead — it records the status regardless
+of error-log level:
+
+```bash
+sudo grep '" 444 ' <access_log> | tail -30                              # what got dropped
+sudo grep '" 444 ' <access_log> | grep -viE 'spider|bot|crawl' | tail   # possible false positives
+```
+
+Confirm suspected false positives by checking whether the real client's address
+appears at all before concluding that the WAF blocked a genuine visitor.
+
+### The panel serves a "site stopped" page
+
+If `nginx -t` fails while a panel start/stop is in flight, the operation can be
+left half-applied: the vhost `root` still points at the panel's stop directory
+and every request is rewritten to its placeholder page, even though Nginx is
+running. Fix the failing configuration first, then start the site from the panel
+so it restores the real `root` and app handler. If the vhost was heavily edited by
+hand, the panel may no longer recognize it — restore `root`, the front-controller
+`location`, and the PHP include manually, and stop using the panel's start/stop
+button for that site afterwards.
 
 ## Safe update and rollback
 
