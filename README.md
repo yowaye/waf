@@ -92,6 +92,21 @@ ywaf reload         # nginx -t && reload
 # starts in monitor mode; set $waf_mode "on"; in /etc/nginx/ywaf/ywaf.conf to enforce
 ```
 
+### See what is actually hitting your site
+
+`ywaf report` classifies an access log with the same rulesets the WAF enforces,
+so you can see how much scraper, scanner, and forged-crawler traffic you carry
+**before** turning enforcement on. It is read-only and never touches your config:
+
+```bash
+ywaf report                       # auto-detects the access log of a protected site
+ywaf report /path/to/access.log   # or point it at one
+```
+
+It reads the stock combined log format as well as the richer `waf` one, and
+verifies hosts claiming to be Baidu/Google/Bing by reverse DNS — a forged
+`Baiduspider` User-Agent shows up as a separate line rather than being trusted.
+
 Per-environment details (宝塔/aaPanel, 1Panel, Docker, uninstall): [docs/deploy.md](docs/deploy.md).
 
 **Stock OpenResty is the recommended and supported baseline.** It bundles

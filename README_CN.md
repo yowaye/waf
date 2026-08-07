@@ -88,6 +88,20 @@ ywaf reload         # nginx -t 通过后重载
 # 默认 monitor 模式;在 /etc/nginx/ywaf/ywaf.conf 里设 $waf_mode "on"; 才开始拦截
 ```
 
+### 看看你的站到底在被谁访问
+
+`ywaf report` 用**与拦截时完全相同的规则集**分析访问日志,让你在开启拦截**之前**
+就看清采集器、扫描器、伪造蜘蛛占了多少流量。只读,不修改任何配置:
+
+```bash
+ywaf report                       # 自动识别已保护站点的访问日志
+ywaf report /path/to/access.log   # 或直接指定
+```
+
+兼容 nginx 默认 combined 日志格式,也支持 ywaf 自带的 `waf` 格式;并会对声称是
+百度/谷歌/必应的来源做反向 DNS 校验——**伪造的 `Baiduspider` 会被单独列出来**,
+而不是当成真蜘蛛放行。
+
 各环境细节(宝塔/aaPanel、1Panel、Docker、卸载):[docs/deploy.md](docs/deploy.md)。
 
 **推荐并正式支持原版 OpenResty。** 它已经提供 `ngx_http_lua_module`、

@@ -12,6 +12,10 @@
 #                     insert only the http{} engine include (advanced; pair it
 #                     with at least one site.conf include before reloading)
 #   ywaf init          detect Nginx, install, gen-secret, then guide enabling
+#   ywaf report [access.log ...] [--no-dns]
+#                     classify an access log with the shipped rulesets: how much
+#                     scraper/scanner traffic is present and what enforcing
+#                     would catch. Read-only; never changes configuration.
 #   ywaf test          nginx -t
 #   ywaf reload        nginx -t && reload
 #   ywaf rollback      restore the latest backup taken by `enable`
@@ -317,6 +321,226 @@ cmd_enable_interactive() {
 cmd_test()   { "$NGINX_BIN" -t; }
 cmd_reload() { "$NGINX_BIN" -t && "$NGINX_BIN" -s reload && log "reloaded."; }
 
+# ----------------------------------------------------------------- report ----
+# Summarize what the shipped rulesets classify in an access log. Works with the
+# stock combined format as well as the richer `waf` log_format: the User-Agent
+# is the second-to-last quote-delimited field in both, and the status code is
+# the first token after the request. Classification patterns are read from the
+# installed rulesets, so a ruleset update improves the report automatically.
+
+# Turn the `1;` branches of a ruleset map into one POSIX ERE alternation.
+# Nginx writes case-insensitive PCRE ("~*(?:a|b)"); ERE has no (?: form.
+_ruleset_re() {   # <ruleset-file>
+    local f="$1" re
+    [ -f "$f" ] || return 1
+    re="$(sed -n 's/^[[:space:]]*"~\*\(.*\)"[[:space:]]*1;.*/\1/p' "$f" | paste -sd'|' -)"
+    [ -n "$re" ] || return 1
+    printf '%s\n' "$re" | sed 's/(?:/(/g'
+}
+
+_ruleset_dir() {
+    if   [ -d "$YWAF_DIR/rulesets" ]; then echo "$YWAF_DIR/rulesets"
+    elif [ -d "$SELF/rulesets" ];     then echo "$SELF/rulesets"
+    else return 1; fi
+}
+
+# Best-effort access-log discovery: the newest access_log target named by a
+# protected vhost, else the newest *.log under the usual log roots.
+_guess_access_log() {
+    local vd f cand
+    vd="$(detect_vhost_dir 2>/dev/null || true)"
+    if [ -n "$vd" ]; then
+        for f in "$vd"/*.conf; do
+            [ -f "$f" ] || continue
+            _is_protected "$f" || continue
+            cand="$(sed -n 's/^[[:space:]]*access_log[[:space:]][[:space:]]*\([^ ;]*\).*/\1/p' "$f" \
+                    | grep -v '^off$' | head -1)"
+            [ -n "$cand" ] && [ -f "$cand" ] && { echo "$cand"; return 0; }
+        done
+    fi
+    local d
+    for d in /www/wwwlogs /var/log/nginx /usr/local/openresty/nginx/logs; do
+        [ -d "$d" ] || continue
+        cand="$(ls -1t "$d"/*.log 2>/dev/null | grep -viE 'error' | head -1 || true)"
+        [ -n "$cand" ] && { echo "$cand"; return 0; }
+    done
+    return 1
+}
+
+# Reverse-DNS suffix check for hosts claiming to be a search crawler. This is
+# the cheap half of forward-confirmed rDNS: enough to expose a forged UA, not a
+# substitute for an official IP-range list.
+_rdns() {   # <ip>
+    if   command -v host >/dev/null 2>&1; then
+        host -W 2 "$1" 2>/dev/null | sed -n 's/.*domain name pointer \(.*\)\.$/\1/p' | head -1
+    elif command -v dig >/dev/null 2>&1; then
+        dig +short +time=2 +tries=1 -x "$1" 2>/dev/null | sed 's/\.$//' | head -1
+    fi
+}
+
+# Terminal display width of a UTF-8 string: CJK glyphs take two columns, so
+# printf's character-count padding misaligns the table. Derived from the
+# byte/char delta (a CJK char is 3 bytes, 2 columns) — no wcwidth needed. If the
+# locale cannot count characters, this degrades to byte width.
+# Locale-independent: in UTF-8 the character count is the byte count minus the
+# continuation bytes (0x80-0xBF), and each continuation pair marks a wide glyph.
+_dw() {
+    local b k c
+    b="$(printf '%s' "$1" | LC_ALL=C wc -c | tr -d '[:space:]')"
+    k="$(printf '%s' "$1" | LC_ALL=C tr -dc '\200-\277' | LC_ALL=C wc -c | tr -d '[:space:]')"
+    c=$(( ${b:-0} - ${k:-0} ))
+    echo $(( c + k / 2 ))
+}
+_padr() {   # <string> <target-display-width>
+    local pad=$(( $2 - $(_dw "$1") ))
+    [ "$pad" -lt 0 ] && pad=0
+    printf '%s%*s' "$1" "$pad" ''
+}
+
+cmd_report() {   # [access.log ...] [--no-dns]
+    local dns=1 logs=() a
+    for a in "$@"; do
+        case "$a" in
+            --no-dns) dns=0 ;;
+            -*) die "usage: $NAME report [access.log ...] [--no-dns]" ;;
+            *) logs+=("$a") ;;
+        esac
+    done
+    if [ "${#logs[@]}" -eq 0 ]; then
+        local guessed; guessed="$(_guess_access_log)" \
+            || die "could not find an access log — pass one: $NAME report /path/to/access.log"
+        logs=("$guessed")
+    fi
+    for a in "${logs[@]}"; do
+        [ -r "$a" ] || die "cannot read $a (try sudo)"
+    done
+
+    local rdir; rdir="$(_ruleset_dir)" \
+        || die "rulesets not found — run '$NAME install' first"
+    local re_badua re_scanner re_spider
+    re_badua="$(_ruleset_re "$rdir/bad-ua.conf")"       || die "unreadable ruleset: bad-ua.conf"
+    re_scanner="$(_ruleset_re "$rdir/scanner-uri.conf")" || die "unreadable ruleset: scanner-uri.conf"
+    re_spider="$(_ruleset_re "$rdir/spider-allowlist.conf")" || die "unreadable ruleset: spider-allowlist.conf"
+
+    local mode="unknown"
+    if [ -f "$YWAF_DIR/ywaf.conf" ]; then
+        mode="$(sed -n 's/^[[:space:]]*set[[:space:]][[:space:]]*\$waf_mode[[:space:]][[:space:]]*"\([a-z]*\)";.*/\1/p' \
+                "$YWAF_DIR/ywaf.conf" | head -1)"
+        [ -n "$mode" ] || mode="unknown"
+    fi
+
+    local tmp; tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' RETURN
+
+    awk -v RB="$re_badua" -v RS_="$re_scanner" -v RP="$re_spider" -v OUT="$tmp" '
+        function low(s) { return tolower(s) }
+        {
+            total++
+            if (NF < 5) next
+            ua = $(NF-1)
+            split($1, a, " "); ip = a[1]
+            split($2, r, " "); method = r[1]; path = r[2]
+            split($3, s, " "); status = s[1]
+            if (first == "") { match($1, /\[[^]]*\]/); first = substr($1, RSTART+1, RLENGTH-2) }
+            match($1, /\[[^]]*\]/); last = substr($1, RSTART+1, RLENGTH-2)
+
+            if (status == "444") blocked444++
+
+            lua = low(ua); lpath = low(path)
+            is_spider = (lua ~ low(RP))
+            is_bad    = (ua == "-" || ua == "") ? 1 : (lua ~ low(RB))
+            is_scan   = (lpath ~ low(RS_))
+
+            if (is_spider) { spider_ip[ip] = spider_ip[ip] + 1; spider_ua[ip] = ua; spiderhits++ }
+            if (is_bad)  { bad++;  badua[ua]++ }
+            if (is_scan) { scan++; scanpath[path]++ }
+            if (!is_bad && !is_scan && !is_spider && lua ~ /mozilla|chrome|safari|firefox|edg\/|micromessenger/) human++
+        }
+        END {
+            printf "%d\t%d\t%d\t%d\t%d\t%s\t%s\n", total, bad, scan, human, blocked444, first, last > (OUT "/summary")
+            for (u in badua)    printf "%d\t%s\n", badua[u], u    > (OUT "/badua")
+            for (p in scanpath) printf "%d\t%s\n", scanpath[p], p > (OUT "/scan")
+            for (i in spider_ip) printf "%d\t%s\t%s\n", spider_ip[i], i, spider_ua[i] > (OUT "/spiders")
+        }
+    ' FS='"' "${logs[@]}"
+
+    local total bad scan human blocked first last
+    IFS=$'\t' read -r total bad scan human blocked first last < "$tmp/summary"
+    [ "${total:-0}" -gt 0 ] || die "no parsable request lines in: ${logs[*]}"
+
+    # Verify hosts that claim to be a crawler; anything whose rDNS does not end
+    # in the operator's own domain is a forged spider UA.
+    local fake_hits=0 fake_ips=0
+    : > "$tmp/fake"
+    if [ -s "$tmp/spiders" ] && [ "$dns" = 1 ] && { command -v host >/dev/null 2>&1 || command -v dig >/dev/null 2>&1; }; then
+        local n=0 hits ip ua ptr
+        while IFS=$'\t' read -r hits ip ua; do
+            n=$((n+1)); [ "$n" -gt 40 ] && break
+            ptr="$(_rdns "$ip" || true)"
+            case "$ptr" in
+                *.baidu.com|*.baidu.jp|*.googlebot.com|*.google.com|*.search.msn.com|\
+                *.sogou.com|*.yandex.ru|*.yandex.net|*.yandex.com|*.applebot.apple.com) ;;
+                *) printf '%d\t%s\t%s\t%s\n' "$hits" "$ip" "${ptr:-无反查记录}" "$ua" >> "$tmp/fake"
+                   fake_hits=$((fake_hits+hits)); fake_ips=$((fake_ips+1)) ;;
+            esac
+        done < <(sort -rn "$tmp/spiders")
+    fi
+
+    local actionable=$((bad + scan + fake_hits))
+    pct() { awk -v a="$1" -v t="$2" 'BEGIN{ printf "%.1f", (t>0 ? a*100/t : 0) }'; }
+    n() { printf "%'d" "$1" 2>/dev/null || printf "%d" "$1"; }
+
+    echo
+    log "流量分析报告"
+    printf '       日志  %s\n' "${logs[*]}"
+    printf '       范围  %s – %s · 共 %s 条请求\n' "${first%% *}" "${last%% *}" "$(n "$total")"
+    printf '       模式  %s\n\n' "$mode$([ "$mode" = monitor ] && echo '(仅记录,不拦截)')"
+
+    row() {   # <label> <count>
+        printf '  %s %10s %7s%%\n' "$(_padr "$1" 26)" "$(n "$2")" "$(pct "$2" "$total")"
+    }
+    printf '  %s %10s %8s\n' "$(_padr "分类" 26)" "请求数" "占比"
+    printf '  %s\n' "──────────────────────────────────────────────"
+    row "采集器 / 攻击工具 UA" "$bad"
+    row "伪造搜索引擎蜘蛛"     "$fake_hits"
+    row "扫描探测路径"         "$scan"
+    printf '  %s\n' "──────────────────────────────────────────────"
+    row "合计(可拦截)"         "$actionable"
+    row "真实浏览器访客"       "$human"
+    row "已被 ywaf 拦截(444)"  "$blocked"
+
+    if [ -s "$tmp/badua" ]; then
+        echo; printf '  %s\n' "Top 采集器 / 攻击工具"
+        sort -rn "$tmp/badua" | head -5 | while IFS=$'\t' read -r c u; do
+            printf '    %-44.44s %8s\n' "$u" "$(n "$c")"
+        done
+    fi
+    if [ -s "$tmp/fake" ]; then
+        echo; printf '  %s\n' "伪造搜索引擎蜘蛛(声称是爬虫,反查域名不符)"
+        sort -rn "$tmp/fake" | head -5 | while IFS=$'\t' read -r c i p u; do
+            printf '    %-18s %-22.22s %8s 次\n' "$i" "$p" "$(n "$c")"
+        done
+    elif [ -s "$tmp/spiders" ] && [ "$dns" = 0 ]; then
+        echo; printf '  %s\n' "(已跳过蜘蛛真伪反查:--no-dns)"
+    fi
+    if [ -s "$tmp/scan" ]; then
+        echo; printf '  %s\n' "Top 扫描探测路径"
+        sort -rn "$tmp/scan" | head -5 | while IFS=$'\t' read -r c p; do
+            printf '    %-44.44s %8s\n' "$p" "$(n "$c")"
+        done
+    fi
+
+    echo
+    if [ "$mode" = "on" ]; then
+        log "当前为 on 模式,以上分类会被拦截;已拦截 $(n "$blocked") 次(444)。"
+        log "若真实访客被误伤,先切回 monitor: $YWAF_DIR/ywaf.conf 设 \$waf_mode \"monitor\";"
+    else
+        log "当前未拦截:以上 $(n "$actionable") 次请求($(pct "$actionable" "$total")%)全部放行到了你的应用。"
+        log "切到 on 模式即可拦截,预计不影响 $(n "$human") 次真实浏览器访问。"
+        log "  编辑 $YWAF_DIR/ywaf.conf 设 \$waf_mode \"on\"; 然后 $NAME reload"
+    fi
+    echo
+}
+
 cmd_challenge() {   # list | on <domain> | off <domain>
     local file="$YWAF_DIR/challenge-hosts.conf"
     local action="${1:-list}" domain="${2:-}" re
@@ -398,6 +622,7 @@ case "${1:-}" in
     init)        cmd_init ;;
     test)        cmd_test ;;
     reload)      cmd_reload ;;
+    report)      shift; cmd_report "$@" ;;
     challenge)   shift; cmd_challenge "$@" ;;
     rollback)    cmd_rollback ;;
     *) cat <<EOF
@@ -413,6 +638,7 @@ YoWaye WAF CLI
   $NAME init                          detect Nginx, install, gen-secret, guide
   $NAME test                          nginx -t
   $NAME reload                        nginx -t && reload
+  $NAME report [access.log] [--no-dns]  what the rulesets see in your traffic
   $NAME challenge [list|on <d>|off <d>]  enable/disable the interstitial per host
   $NAME rollback                      restore latest enable backup
 EOF

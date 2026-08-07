@@ -6,6 +6,20 @@ All notable changes to YoWaye WAF are documented here. Format loosely follows
 ## [Unreleased]
 
 ### Added
+- **`ywaf report` — traffic classification from an access log.** Applies the
+  shipped rulesets to a log and prints how much of the traffic is scraper /
+  scanner / forged-crawler, how much is real browsers, and what enforcing would
+  catch. Read-only: it never touches configuration or Nginx. Reads the stock
+  combined format as well as the `waf` log_format (the User-Agent is the
+  second-to-last quoted field in both). Patterns come from the installed
+  `rulesets/`, so a ruleset update improves the report with no code change.
+  The access log is auto-detected from a protected vhost when not given.
+- **Forged search-crawler detection.** Hosts whose User-Agent claims
+  Baidu/Google/Bing/Sogou/Yandex/Apple are verified by reverse DNS suffix; a
+  spoofed `Baiduspider` is reported separately instead of being trusted as a
+  crawler. Lookups are capped and skippable with `--no-dns`. This is the cheap
+  half of forward-confirmed rDNS — enough to expose a forged UA, not a
+  substitute for an official IP-range list.
 - **Interstitial challenge mode.** An unverified browser navigation is answered
   with a lightweight "正在验证浏览器" page that solves the proof-of-work entirely
   in Nginx/Lua and reloads to the real page once verified — an origin-side

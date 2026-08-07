@@ -99,6 +99,20 @@ ywaf enable example.com        # by domain (matches server_name too)
 ywaf enable /path/to/site.conf # custom conf path
 ```
 
+Before enforcing, see what the rulesets actually find in your traffic:
+
+```bash
+ywaf report                       # auto-detects a protected site's access log
+ywaf report /path/to/access.log --no-dns
+```
+
+It classifies the log with the shipped rulesets and prints how much of your
+traffic is scraper/scanner/forged-crawler, how much is real browsers, and what
+enforcing would catch. Read-only — it never changes configuration. Hosts
+claiming to be a search crawler are checked by reverse DNS, so a forged
+`Baiduspider` is reported separately instead of being trusted; pass `--no-dns`
+to skip those lookups on an air-gapped host.
+
 Everything starts in **monitor** (log-only) mode — categorical blocking is
 log-only **and the rate limiters are fully disarmed** (their keys are empty
 unless `$waf_mode` is `on`), so existing traffic is not affected. The only
