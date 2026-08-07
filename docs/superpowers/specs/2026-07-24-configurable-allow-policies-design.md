@@ -116,8 +116,8 @@ The CLI and documentation present only the names `rate` and `full`.
 Host input is lowercased. Accepted values are:
 
 - an ASCII/Punycode hostname such as `api.example.com`;
-- a leading-dot hostname such as `.example.com`, meaning the registrable name
-  and all subdomains under Nginx `hostnames` map semantics.
+- a leading-dot hostname such as `.example.com`, meaning that base hostname and
+  all subdomains under Nginx `hostnames` map semantics.
 
 The CLI rejects schemes, ports, paths, query strings, fragments, whitespace,
 shell metacharacters, `*`, empty labels, labels longer than 63 bytes, names
@@ -141,19 +141,46 @@ The CLI uses a deterministic textual identity:
 - CIDR prefix text is normalized to decimal without leading zeroes.
 - `remove` applies the same normalization as `add`.
 
-Equivalent IPv6/CIDR networks written with different valid spellings are not
-silently merged; they remain separate explicit rules. This avoids introducing
-an external IP-normalization dependency. Listing prints the exact stored
-identity so the operator can remove it unambiguously. Prefix `/0` is rejected:
+Nginx normalizes networks while parsing `geo` and emits a warning for duplicate
+equivalent networks or CIDRs with non-zero host bits. Candidate validation
+captures the full `nginx -t` output and treats `duplicate network` or
+`low address bits` messages originating from `allow-sources.conf` as hard
+failures, even when Nginx itself exits successfully. The prior file is restored.
+This prevents alternate IPv6 spellings and non-network CIDRs from creating
+ambiguous equal-prefix rules without adding an external normalization
+dependency. Listing prints the exact stored identity. Prefix `/0` is rejected:
 such a global exception must be expressed by changing the WAF mode, not hidden
 in an allow file.
 
 Source matching uses `$remote_addr`, not an untrusted raw forwarding header. A
 deployment behind a CDN or reverse proxy must configure Nginx `real_ip` with
 trusted proxy ranges before source exceptions can match the original client.
-Origin access should be restricted to those trusted proxies. If this is not
-configured, host exceptions remain available but source exceptions must not
-fall back to spoofable headers.
+The trusted proxy must overwrite or safely sanitize the configured
+`real_ip_header`; merely declaring trusted ranges is not sufficient if an
+upstream preserves attacker-supplied header values. Origin access should be
+restricted to those trusted proxies. If this is not configured, host
+exceptions remain available but source exceptions must not fall back to
+spoofable headers.
+
+This requirement conflicts with an existing product setting and therefore needs
+an active guard, not only prose. `$waf_behind_cdn "1"` deliberately does **not**
+require Nginx `real_ip`: `waf.clientip` reads the forwarded header directly,
+which is safe for its own purpose because it only selects which address a
+proof-of-work and cookie bind to. Source exceptions have no such property. In a
+CDN deployment configured the documented way — `$waf_behind_cdn "1"` and no
+`real_ip` — `$remote_addr` is the CDN edge node, so:
+
+- an operator adding their own office address gets a rule that silently never
+  matches; and
+- an operator adding the address they observe as the peer whitelists an entire
+  shared edge node, granting the exception to every visitor arriving through it.
+
+Both outcomes are silent. `ywaf allow add ip` must therefore detect
+`$waf_behind_cdn "1"` together with no `set_real_ip_from` in the effective
+configuration and refuse the mutation, naming `real_ip` as the prerequisite. An
+explicit override may exist for operators who terminate the proxy elsewhere, but
+the safe path must be the default one. Host exceptions are unaffected and remain
+the recommended mechanism behind a CDN.
 
 ## Nginx architecture
 
@@ -320,6 +347,13 @@ The changelog entry is generic:
 - Source acceptance: IPv4, IPv4 CIDR, IPv6, IPv6 CIDR.
 - Source rejection: malformed prefix, multiple slashes, hostname, whitespace,
   newline, quote, semicolon, command substitution, and extra arguments.
+- Equivalent IPv6 spellings that normalize to a duplicate Nginx network are
+  rejected and restored.
+- IPv4/IPv6 CIDRs with non-zero host bits are rejected and restored even when
+  Nginx reports only a warning.
+- A source addition is refused when `$waf_behind_cdn` is `1` and no
+  `set_real_ip_from` is present, and the error names `real_ip` as the
+  prerequisite; host additions still succeed in that state.
 - Mode default is `rate`; invalid modes fail.
 - Idempotent add, mode update, absent remove, and filtered list.
 - Candidate replacement is atomic and preserves comments/unrelated entries.
@@ -365,6 +399,7 @@ The changelog entry is generic:
 | `monitor` bad-UA/scanner | log only | log only | log only |
 | `monitor` interstitial | independently per host | independently per host | skipped |
 | `off` ordinary enforcement | disarmed | disarmed | disarmed |
+| `off` interstitial | independently per host | independently per host | skipped |
 | Any mode `/__waf/*` safety limits | armed | armed | armed |
 
 Leading-dot host rules must contain at least two labels after the dot, which
