@@ -399,7 +399,7 @@ The changelog entry is generic:
 | `monitor` bad-UA/scanner | log only | log only | log only |
 | `monitor` interstitial | independently per host | independently per host | skipped |
 | `off` ordinary enforcement | disarmed | disarmed | disarmed |
-| `off` interstitial | independently per host | independently per host | skipped |
+| `off` interstitial | disarmed (master switch) | disarmed | disarmed |
 | Any mode `/__waf/*` safety limits | armed | armed | armed |
 
 Leading-dot host rules must contain at least two labels after the dot, which

@@ -151,6 +151,10 @@ and reloads to the real page — bots that don't run JS never reach your app.
 Static assets, search spiders, and API/AJAX (non-HTML) requests always pass
 through untouched. Turn it on for hosts that are actively scraped or flooded.
 
+The gate is independent of `monitor`/`on` — a listed host is challenged in
+either — but `$waf_mode "off"` stands everything down, the interstitial
+included. To keep only the gate and drop the rest, stay in `monitor`.
+
 **Behind a CDN.** Set `$waf_behind_cdn "1"` and the WAF reads the real client IP
 from the forwarded header (X-Forwarded-For / EO-Client-IP / X-Real-IP) for the
 challenge, the cookie, and the per-IP rate-limit key — because the origin's

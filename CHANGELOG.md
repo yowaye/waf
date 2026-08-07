@@ -5,6 +5,16 @@ All notable changes to YoWaye WAF are documented here. Format loosely follows
 
 ## [Unreleased]
 
+### Fixed
+- **`$waf_mode "off"` now also stops the interstitial gate.** It previously
+  disabled categorical blocking, rate limiting, and injection while a host
+  listed in `challenge-hosts.conf` kept serving the challenge page — so the one
+  switch an operator reaches for during an incident could not actually stand the
+  WAF down, and the most visible blocking behaviour survived it. `off` is the
+  master switch and now behaves like one, making the three modes a monotonic
+  ladder. No capability is lost: keeping only the interstitial while everything
+  else is disabled is what `monitor` already does.
+
 ### Added
 - **`ywaf report` — traffic classification from an access log.** Applies the
   shipped rulesets to a log and prints how much of the traffic is scraper /

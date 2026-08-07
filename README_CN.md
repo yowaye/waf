@@ -129,6 +129,10 @@ set $waf_inject     "1";        # 是否自动向 HTML 注入前端脚本
 set $waf_behind_cdn "0";        # 仅当前置可信 CDN 时设 1(需先配 real_ip)
 ```
 
+**交互式验证门按域名开启**(`ywaf challenge on <域名>`),与 `monitor`/`on` 无关——
+列入名单的域名在这两种模式下都会验证。但 `$waf_mode "off"` 是总开关,**会连验证门
+一起停掉**。若只想保留验证门、关掉其余防护,请停留在 `monitor` 模式。
+
 ## 状态
 
 **Alpha。** 由一套生产环境的 Nginx/Symfony 加固部署移植而来,并已在 OpenResty 上端到端验证

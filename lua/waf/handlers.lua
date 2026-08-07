@@ -135,6 +135,11 @@ local CHALLENGE_PAGE = [==[<!doctype html>
 -- when $waf_challenge = "1". Verified users, spiders, static assets, non-HTML
 -- (API/AJAX) requests and /__waf/* endpoints all pass straight through.
 function _M.gate()
+    -- $waf_mode "off" is the master switch an operator reaches for during an
+    -- incident, so it must also stop the interstitial — the most visible
+    -- blocking behaviour there is. Keeping the gate while disabling everything
+    -- else is still available: that is exactly what "monitor" does.
+    if ngx.var.waf_mode == "off"         then return end   -- master switch
     if ngx.var.waf_challenge ~= "1"      then return end   -- feature off (default)
     if ngx.var.waf_verified == "1"       then return end   -- already verified
     local uri = ngx.var.uri or ""

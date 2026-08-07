@@ -4,7 +4,9 @@
 # on      = enforce: 444 on categorical blocks + rate/concurrency limits armed
 # monitor = observe only: log classifications, NO blocking, NO rate limiting
 #           (SAFE DEFAULT — zero enforcement on existing traffic)
-# off     = also disable categorical classification + injection
+# off     = master switch: also disable categorical classification, injection,
+#           and the per-host interstitial gate. Use it to stand the WAF down
+#           entirely; to keep only the interstitial, use "monitor" instead.
 set $waf_mode "monitor";
 
 # PoW difficulty: number of leading hex zeroes required (default 3).
