@@ -183,7 +183,12 @@ A **commercial licence** removes that obligation. You need one to:
 - ship YoWaye WAF, modified or not, inside a closed-source product or appliance;
 - offer it to customers as a managed or hosted service without publishing your
   changes;
-- bundle it into a control panel, hosting plan, or OEM distribution.
+- bundle it into a control panel, hosting plan, or OEM distribution without
+  meeting the AGPL's source obligations.
+
+Each of those is permitted under the AGPL too, provided you publish the
+corresponding source. The commercial licence exists for when you would rather
+not — it buys an exemption, not permission.
 
 Also available separately: white-labelling (removing the attribution link),
 an auto-updated threat-intelligence feed, and multi-site management.
