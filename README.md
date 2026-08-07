@@ -170,8 +170,27 @@ end-to-end on OpenResty via `tests/harness` (`nginx -t` + full verification flow
 
 ## License
 
-[AGPL-3.0](LICENSE). Commercial / OEM licensing and the Pro tier (auto-updated threat
-feed, bot-intelligence dashboard, multi-site management) available separately.
+**[AGPL-3.0](LICENSE), dual-licensed.** Free for any site, including commercial
+ones — no seat limit, no request-rate cap, no "non-commercial use only" clause.
+
+Running YoWaye WAF to protect your own sites triggers no obligation whatsoever.
+The AGPL only asks something of you when you **redistribute a modified version,
+or offer a modified version to others as a network service** — then that version
+must be published under the AGPL too.
+
+A **commercial licence** removes that obligation. You need one to:
+
+- ship YoWaye WAF, modified or not, inside a closed-source product or appliance;
+- offer it to customers as a managed or hosted service without publishing your
+  changes;
+- bundle it into a control panel, hosting plan, or OEM distribution.
+
+Also available separately: white-labelling (removing the attribution link),
+an auto-updated threat-intelligence feed, and multi-site management.
+Ask about commercial licensing at <https://yowaye.com/products/waf>.
+
+Contributions require a signed [CLA](CLA.md), which is what keeps dual licensing
+possible — see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 <sub>Keywords: nginx waf, anti-bot, anti-scraping, bot protection, proof of work,

@@ -5,7 +5,23 @@ All notable changes to YoWaye WAF are documented here. Format loosely follows
 
 ## [Unreleased]
 
+### Added
+- **Contributor License Agreement (`CLA.md`)** and `CONTRIBUTING.md`. The CLA
+  follows the Apache Individual CLA structure: contributors keep their copyright
+  and grant a perpetual licence that **includes the right to sublicense**, which
+  is what makes dual licensing possible. Without it, a single merged outside
+  contribution would remove the ability to relicense or to sell a commercial
+  exception, because that contributor would own part of the code. Bilingual,
+  with the English text governing.
+
 ### Changed
+- **Licensing is stated explicitly in both READMEs.** AGPL-3.0 remains the
+  licence and stays free for commercial sites — no seat limit, no rate cap, no
+  non-commercial clause — with the obligation spelled out: protecting your own
+  sites triggers nothing; redistributing a modified version, or offering one as
+  a network service, requires publishing it. The cases that need a commercial
+  licence (closed-source products, managed services, panel/OEM bundling) are now
+  named rather than implied.
 - **Allow-listed crawlers no longer receive the injected bootstrap script.**
   They already bypass the interstitial and never need a verification cookie, but
   a JS-executing crawler still ran the script, solved the proof-of-work, and
