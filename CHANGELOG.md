@@ -5,6 +5,19 @@ All notable changes to YoWaye WAF are documented here. Format loosely follows
 
 ## [Unreleased]
 
+### Changed
+- **Allow-listed crawlers no longer receive the injected bootstrap script.**
+  They already bypass the interstitial and never need a verification cookie, but
+  a JS-executing crawler still ran the script, solved the proof-of-work, and
+  posted `/__waf/verify` — which then failed, because a rendering fleet rarely
+  fetches the challenge and posts the answer from the same address. On one
+  production site this accounted for **98% of all `/__waf/verify` 403s**, making
+  the logs look like a widespread verification outage while wasting both the
+  crawler's budget and the server's CPU. The injected tag is now selected by
+  `$waf_body_tag`. A spoofed spider User-Agent gains nothing from this: it
+  already skipped the interstitial, and skipping injection only leaves it in the
+  stricter unverified rate-limit bucket.
+
 ### Fixed
 - **`$waf_mode "off"` now also stops the interstitial gate.** It previously
   disabled categorical blocking, rate limiting, and injection while a host
