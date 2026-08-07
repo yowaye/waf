@@ -40,6 +40,13 @@ different licence, or under several licences at once, including a paid
 commercial licence. You will not receive payment for this unless separately
 agreed in writing.
 
+**The licence is non-exclusive and You retain all right, title, and interest in
+Your Contribution.** Nothing here limits what You may do with Your own work:
+You remain free to use, publish, and license it elsewhere, on any terms,
+including commercially. This agreement governs only what YoWaye may do with it.
+Your rights to YoWaye WAF as a whole are the rights granted by its published
+licence, the same as for anyone else.
+
 ## 3. Patent licence
 
 You grant YoWaye a perpetual, worldwide, non-exclusive, no-charge, royalty-free,
@@ -119,6 +126,11 @@ Issue 附件或邮件列表消息，但不包括明确标注为"非贡献"的沟
 
 **该许可包含再授权的权利。** 因此 YoWaye 可以将你的贡献以项目当前协议、其他协议，
 或同时以多种协议分发，**包括付费的商业授权**。除非另有书面约定，你不会因此获得报酬。
+
+**该许可为非独占，你保留对自己贡献的全部权利。** 本协议不限制你对自己作品的任何处置：
+你仍可在别处使用、发表并以任何条款（包括商业条款）另行授权。本协议只约定 YoWaye 可以
+如何使用它。**而你对 YoWaye WAF 整体所享有的权利，与其他任何人相同**——即项目公开协议
+所授予的权利。
 
 ## 三、专利许可
 
