@@ -355,6 +355,13 @@ _guess_access_log() {
             _is_protected "$f" || continue
             cand="$(sed -n 's/^[[:space:]]*access_log[[:space:]][[:space:]]*\([^ ;]*\).*/\1/p' "$f" \
                     | grep -v '^off$' | head -1)"
+            [ -n "$cand" ] || continue
+            # A rotated path such as .../access-$logdate.log never exists as
+            # written; resolve it to the newest real log in its directory.
+            case "$cand" in
+                *'$'*) cand="$(ls -1t "${cand%/*}"/*.log 2>/dev/null \
+                               | grep -viE 'error' | head -1 || true)" ;;
+            esac
             [ -n "$cand" ] && [ -f "$cand" ] && { echo "$cand"; return 0; }
         done
     fi
@@ -431,8 +438,19 @@ cmd_report() {   # [access.log ...] [--no-dns]
 
     local tmp; tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' RETURN
 
-    awk -v RB="$re_badua" -v RS_="$re_scanner" -v RP="$re_spider" -v OUT="$tmp" '
+    # Patterns travel through the environment, not -v: awk expands backslash
+    # escapes in a -v value, which turns the rulesets' `\.` into `.` — matching
+    # any character instead of a literal dot, with a warning on every run.
+    YWAF_RE_BADUA="$re_badua" YWAF_RE_SCANNER="$re_scanner" \
+    YWAF_RE_SPIDER="$re_spider" YWAF_OUT="$tmp" \
+    awk '
         function low(s) { return tolower(s) }
+        BEGIN {
+            RB  = low(ENVIRON["YWAF_RE_BADUA"])
+            RSC = low(ENVIRON["YWAF_RE_SCANNER"])
+            RP  = low(ENVIRON["YWAF_RE_SPIDER"])
+            OUT = ENVIRON["YWAF_OUT"]
+        }
         {
             total++
             if (NF < 5) next
@@ -446,9 +464,9 @@ cmd_report() {   # [access.log ...] [--no-dns]
             if (status == "444") blocked444++
 
             lua = low(ua); lpath = low(path)
-            is_spider = (lua ~ low(RP))
-            is_bad    = (ua == "-" || ua == "") ? 1 : (lua ~ low(RB))
-            is_scan   = (lpath ~ low(RS_))
+            is_spider = (lua ~ RP)
+            is_bad    = (ua == "-" || ua == "") ? 1 : (lua ~ RB)
+            is_scan   = (lpath ~ RSC)
 
             if (is_spider) { spider_ip[ip] = spider_ip[ip] + 1; spider_ua[ip] = ua; spiderhits++ }
             if (is_bad)  { bad++;  badua[ua]++ }
@@ -511,6 +529,7 @@ cmd_report() {   # [access.log ...] [--no-dns]
     if [ -s "$tmp/badua" ]; then
         echo; printf '  %s\n' "Top 采集器 / 攻击工具"
         sort -rn "$tmp/badua" | head -5 | while IFS=$'\t' read -r c u; do
+            case "$u" in ""|"-") u="(空 User-Agent)" ;; esac
             printf '    %-44.44s %8s\n' "$u" "$(n "$c")"
         done
     fi
